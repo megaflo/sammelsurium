@@ -91,9 +91,9 @@ test("participant and organizer payloads can't be swapped", async () => {
 test("names: splitting, duplicates and length", () => {
   assert.deepEqual(splitNames(" Anna,  Ben\nCarla ;; Dieter  Paul "), ["Anna", "Ben", "Carla", "Dieter Paul"]);
   assert.equal(nameProblem("Ben", ["Anna"]), null);
-  assert.match(nameProblem("anna", ["Anna"]), /already/);
-  assert.match(nameProblem("x".repeat(41), []), /at most/);
-  assert.match(nameProblem("", []), /Enter/);
+  assert.match(nameProblem("anna", ["Anna"]), /schon/);
+  assert.match(nameProblem("x".repeat(41), []), /höchstens/);
+  assert.match(nameProblem("", []), /eingeben/);
 });
 
 test("expiry: valid through the whole day, sensible default", () => {

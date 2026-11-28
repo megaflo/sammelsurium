@@ -23,7 +23,9 @@ function h(tag, props = {}, ...children) {
   return el;
 }
 
+// Participant pages hide everything but the gift, so there is nothing else to tap.
 function show(...nodes) {
+  document.body.classList.remove("participant");
   app.replaceChildren(...nodes.filter(Boolean));
   window.scrollTo(0, 0);
 }
@@ -45,6 +47,8 @@ function session(value) {
 const pageUrl = () => location.href.split("#")[0];
 const participantUrl = (blob) => `${pageUrl()}#g=${blob}`;
 const organizerUrl = (blob) => `${pageUrl()}#o=${blob}`;
+const people = (n) => `${n} ${n === 1 ? "Person" : "Personen"}`;
+const newId = () => crypto.randomUUID?.() ?? String(Date.now());
 
 async function copyText(text) {
   try {
@@ -64,11 +68,14 @@ function copyButton(label, getText, cls = "") {
   const btn = h("button", { type: "button", class: cls }, label);
   btn.addEventListener("click", async () => {
     const ok = await copyText(await getText());
-    btn.textContent = ok ? "Copied ✓" : "Copy failed";
+    btn.textContent = ok ? "Kopiert ✓" : "Hat nicht geklappt";
     setTimeout(() => { btn.textContent = label; }, 1800);
   });
   return btn;
 }
+
+const homeLink = (label) =>
+  h("p", { class: "center" }, h("button", { type: "button", class: "link light", onclick: goHome }, label));
 
 // ---------- routing ----------
 
@@ -113,35 +120,41 @@ function giftSvg() {
   return svg;
 }
 
+function showParticipantCard(...children) {
+  show(h("section", { class: "card center" }, ...children));
+  document.body.classList.add("participant");
+}
+
+const ASK_ORGANIZER = "Bitte fragen Sie die Person, die das Wichteln organisiert, nach einem neuen Link.";
+
 async function showParticipant(blob) {
   let data;
   try {
     data = await openParticipant(blob);
   } catch (e) {
-    const msg = e instanceof LinkError && e.code === "version"
-      ? "This link was made with a different version of this tool."
-      : "This link is incomplete or damaged. Check that you copied all of it, or ask the organizer to send it again.";
-    show(h("section", { class: "card center" },
-      h("h2", {}, "This link doesn't work"),
-      h("p", {}, msg)), otherDrawLink());
+    const why = e instanceof LinkError && e.code === "version"
+      ? "Der Link stammt aus einer älteren Version."
+      : "Der Link ist unvollständig.";
+    showParticipantCard(h("h2", {}, "Dieser Link funktioniert nicht"), h("p", {}, why), h("p", {}, ASK_ORGANIZER));
     return;
   }
 
   if (isExpired(data.expires)) {
-    show(h("section", { class: "card center" },
-      h("h2", {}, "This link has expired"),
-      h("p", {}, `It was valid until ${formatDate(data.expires)}. The organizer can send you a new one if needed.`)),
-    otherDrawLink());
+    showParticipantCard(
+      h("h2", {}, "Dieser Link ist abgelaufen"),
+      h("p", {}, `Er war bis zum ${formatDate(data.expires)} gültig.`),
+      h("p", {}, ASK_ORGANIZER));
     return;
   }
 
   const gift = giftSvg();
   const out = h("div", { "aria-live": "polite" });
-  const revealBtn = h("button", { type: "button", class: "primary big" }, "Reveal");
+  const revealBtn = h("button", { type: "button", class: "primary big" }, "Namen anzeigen");
 
   const intro = h("div", {},
-    h("h2", {}, "You've drawn a name!"),
-    h("p", {}, "Make sure nobody is looking over your shoulder, then open your gift."),
+    h("h2", {}, "Ihr Wichtel-Los"),
+    h("p", {}, "Im Geschenk steht, wen Sie beschenken."),
+    h("p", {}, "Achten Sie darauf, dass niemand mitliest. Tippen Sie dann auf den Knopf."),
     revealBtn);
 
   revealBtn.addEventListener("click", () => {
@@ -149,10 +162,11 @@ async function showParticipant(blob) {
     gift.classList.add("open");
     intro.hidden = true;
     out.replaceChildren(h("div", { class: "reveal" },
-      h("p", {}, "You are the Wichtel for"),
+      h("p", {}, "Sie beschenken:"),
       h("span", { class: "name" }, data.name),
-      h("p", { class: "muted" }, `This link works until ${formatDate(data.expires)}. Keep it if you want to look again.`),
-      h("button", { type: "button", onclick: hide }, "Hide name")));
+      h("p", {}, "Bitte verraten Sie es niemandem."),
+      h("p", { class: "muted" }, `Sie können diesen Link bis zum ${formatDate(data.expires)} wieder öffnen.`),
+      h("button", { type: "button", onclick: hide }, "Namen verdecken")));
   });
 
   function hide() {
@@ -163,12 +177,7 @@ async function showParticipant(blob) {
     revealBtn.focus();
   }
 
-  show(h("section", { class: "card center" }, gift, intro, out), otherDrawLink());
-}
-
-function otherDrawLink() {
-  return h("p", { class: "center" },
-    h("button", { type: "button", class: "link", style: "color:#cfe3d8", onclick: goHome }, "Organize your own draw"));
+  showParticipantCard(gift, intro, out);
 }
 
 // ---------- organizer: setup ----------
@@ -176,19 +185,20 @@ function otherDrawLink() {
 function showSetup() {
   const state = load();
   const draft = state.draft ?? {};
-  let names = Array.isArray(draft.names) ? draft.names : [];
+  const names = Array.isArray(draft.names) ? draft.names : [];
   const today = dateString();
   const expires = draft.expires && draft.expires >= today ? draft.expires : defaultExpiry();
 
-  const nameInput = h("input", { type: "text", placeholder: "First name", autocomplete: "off", maxLength: 400, "aria-label": "First name" });
-  const chips = h("ul", { class: "chips", "aria-label": "Participants" });
+  const nameInput = h("input", { type: "text", placeholder: "Vorname", autocomplete: "off", maxLength: 400, "aria-label": "Vorname" });
+  const chips = h("ul", { class: "chips", "aria-label": "Wer macht mit" });
   const count = h("p", { class: "muted" });
   const addError = h("p", { class: "error", role: "alert" });
   const expiryInput = h("input", { type: "date", id: "expires", min: today, value: expires, required: true });
   const pw1 = h("input", { type: "password", id: "pw1", autocomplete: "new-password", minLength: MIN_PASSWORD });
   const pw2 = h("input", { type: "password", id: "pw2", autocomplete: "new-password" });
   const drawError = h("p", { class: "error", role: "alert" });
-  const drawBtn = h("button", { type: "submit", class: "primary big" }, "Draw names 🎁");
+  const drawLabel = "Namen auslosen 🎁";
+  const drawBtn = h("button", { type: "submit", class: "primary big" }, drawLabel);
 
   const persist = () => {
     const s = load();
@@ -198,11 +208,11 @@ function showSetup() {
 
   function renderNames() {
     chips.replaceChildren(...names.map((n, i) => h("li", {}, n,
-      h("button", { type: "button", "aria-label": `Remove ${n}`, onclick: () => { names.splice(i, 1); renderNames(); persist(); } }, "×"))));
+      h("button", { type: "button", "aria-label": `${n} entfernen`, onclick: () => { names.splice(i, 1); renderNames(); persist(); } }, "×"))));
     const missing = MIN_PEOPLE - names.length;
     count.textContent = names.length === 0
-      ? `Add at least ${MIN_PEOPLE} people. You can paste a list separated by commas.`
-      : `${names.length} ${names.length === 1 ? "person" : "people"}${missing > 0 ? `, ${missing} more needed` : ""}.`;
+      ? `Mindestens ${MIN_PEOPLE} Personen. Mehrere Namen können Sie mit Komma trennen.`
+      : `${people(names.length)}${missing > 0 ? `, es fehlen noch ${missing}` : ""}.`;
   }
 
   const addForm = h("form", {
@@ -210,7 +220,7 @@ function showSetup() {
       e.preventDefault();
       addError.textContent = "";
       const incoming = splitNames(nameInput.value);
-      if (!incoming.length) { addError.textContent = "Enter a name."; return; }
+      if (!incoming.length) { addError.textContent = "Bitte einen Namen eingeben."; return; }
       for (const n of incoming) {
         const problem = nameProblem(n, names);
         if (problem) { addError.textContent = problem; break; }
@@ -221,7 +231,7 @@ function showSetup() {
       persist();
       nameInput.focus();
     },
-  }, h("div", { class: "row" }, nameInput, h("button", { type: "submit" }, "Add")));
+  }, h("div", { class: "row" }, nameInput, h("button", { type: "submit" }, "Hinzufügen")));
 
   expiryInput.addEventListener("change", persist);
 
@@ -229,52 +239,52 @@ function showSetup() {
     onsubmit: async (e) => {
       e.preventDefault();
       drawError.textContent = "";
-      if (nameInput.value.trim()) { drawError.textContent = "Add or clear the name in the name field first."; return; }
-      if (names.length < MIN_PEOPLE) { drawError.textContent = `At least ${MIN_PEOPLE} people are needed.`; return; }
-      if (!expiryInput.value || expiryInput.value < today) { drawError.textContent = "Pick an expiry date from today on."; return; }
-      if (pw1.value.length < MIN_PASSWORD) { drawError.textContent = `The password needs at least ${MIN_PASSWORD} characters.`; return; }
-      if (pw1.value !== pw2.value) { drawError.textContent = "The passwords don't match."; return; }
+      if (nameInput.value.trim()) { drawError.textContent = "Im Namensfeld steht noch etwas. Bitte hinzufügen oder löschen."; return; }
+      if (names.length < MIN_PEOPLE) { drawError.textContent = `Es müssen mindestens ${MIN_PEOPLE} Personen mitmachen.`; return; }
+      if (!expiryInput.value || expiryInput.value < today) { drawError.textContent = "Bitte ein Datum ab heute wählen."; return; }
+      if (pw1.value.length < MIN_PASSWORD) { drawError.textContent = `Das Passwort braucht mindestens ${MIN_PASSWORD} Zeichen.`; return; }
+      if (pw1.value !== pw2.value) { drawError.textContent = "Die beiden Passwörter sind nicht gleich."; return; }
 
       drawBtn.disabled = true;
-      drawBtn.textContent = "Drawing…";
+      drawBtn.textContent = "Wird ausgelost …";
       try {
         const data = { names: [...names], assignment: derangement(names.length), expires: expiryInput.value, created: today };
         const blob = await sealOrganizer(data, pw1.value);
         const s = load();
-        s.saved = [{ id: crypto.randomUUID?.() ?? String(Date.now()), blob, names: data.names, created: data.created, expires: data.expires }, ...(s.saved ?? [])];
+        s.saved = [{ id: newId(), blob, names: data.names, created: data.created, expires: data.expires }, ...(s.saved ?? [])];
         s.draft = { names: [], expires: data.expires };
         save(s);
         session(`o=${blob}`);
         showResults(data, blob);
       } catch (err) {
-        drawError.textContent = `Something went wrong: ${err.message}`;
+        drawError.textContent = `Etwas ist schiefgegangen: ${err.message}`;
         drawBtn.disabled = false;
-        drawBtn.textContent = "Draw names 🎁";
+        drawBtn.textContent = drawLabel;
       }
     },
   },
-  h("label", { for: "expires" }, "Links stop working after"),
+  h("label", { for: "expires" }, "Die Links gelten bis"),
   expiryInput,
-  h("label", { for: "pw1" }, "Organizer password"),
+  h("label", { for: "pw1" }, "Passwort für die Übersicht"),
   pw1,
-  h("label", { for: "pw2" }, "Repeat password"),
+  h("label", { for: "pw2" }, "Passwort wiederholen"),
   pw2,
-  h("p", { class: "muted" }, "The password protects the organizer list, which you need to resend a lost link. It can't be recovered, so write it down."),
+  h("p", { class: "muted" }, "Mit dem Passwort öffnen Sie später die Übersicht, etwa um einen verlorenen Link neu zu schicken. Es lässt sich nicht wiederherstellen. Bitte schreiben Sie es auf."),
   drawError,
   drawBtn);
 
   renderNames();
   show(
     h("section", { class: "card" },
-      h("h2", {}, "Who's taking part?"),
+      h("h2", {}, "Wer macht mit?"),
       addForm, addError, chips, count,
       drawForm),
     savedCard(state.saved ?? []),
     h("section", { class: "card" },
-      h("h2", {}, "How it works"),
-      h("p", {}, "Everyone gets their own link. Opening it and tapping “Reveal” shows the one name they drew, nothing else."),
-      h("p", {}, "The names are encrypted inside the links themselves. Nothing is sent to a server, and nobody, including you as the organizer, sees the full list of who drew whom."),
-      h("p", { class: "muted" }, "Anyone who gets hold of someone's link can open it, so send each link privately.")),
+      h("h2", {}, "So funktioniert’s"),
+      h("p", {}, "Jede Person bekommt einen eigenen Link. Wer ihn öffnet und auf „Namen anzeigen“ tippt, sieht nur einen Namen: die Person, die er oder sie beschenkt."),
+      h("p", {}, "Die Namen stecken verschlüsselt im Link. Nichts wird an einen Server geschickt. Auch wer auslost, sieht nicht, wer wen beschenkt."),
+      h("p", { class: "muted" }, "Jeder, der einen Link bekommt, kann ihn öffnen. Schicken Sie jeden Link deshalb nur an die richtige Person.")),
   );
 }
 
@@ -287,23 +297,23 @@ function savedCard(saved) {
     list.replaceChildren(...items.map((item) => h("li", {},
       h("div", { class: "what" },
         h("span", {}, item.names.join(", ")),
-        h("span", { class: "muted" }, `Drawn ${formatDate(item.created)} · ${item.names.length} people`)),
-      h("button", { type: "button", onclick: () => { session(`o=${item.blob}`); showUnlock(item.blob); } }, "Open"),
+        h("span", { class: "muted" }, `Ausgelost am ${formatDate(item.created)} · ${people(item.names.length)}`)),
+      h("button", { type: "button", onclick: () => { session(`o=${item.blob}`); showUnlock(item.blob); } }, "Öffnen"),
       h("button", {
         type: "button",
-        "aria-label": "Forget this draw",
+        "aria-label": "Diese Auslosung entfernen",
         onclick: () => {
-          if (!confirm("Remove this draw from this device? Links you already sent keep working. Without the organizer link you can't resend them.")) return;
+          if (!confirm("Diese Auslosung von diesem Gerät entfernen?\n\nVerschickte Links funktionieren weiter. Ohne den Link zur Übersicht können Sie sie aber nicht neu schicken.")) return;
           const s = load();
           s.saved = (s.saved ?? []).filter((x) => x.id !== item.id);
           save(s);
           render();
         },
-      }, "Forget"))));
+      }, "Entfernen"))));
   };
   const card = h("section", { class: "card" },
-    h("h2", {}, "Draws on this device"),
-    h("p", { class: "muted" }, "Open one with its password to resend links."),
+    h("h2", {}, "Auslosungen auf diesem Gerät"),
+    h("p", { class: "muted" }, "Mit dem Passwort öffnen, um Links neu zu schicken."),
     list);
   render();
   return card;
@@ -314,38 +324,38 @@ function savedCard(saved) {
 function showUnlock(blob) {
   const pw = h("input", { type: "password", id: "pw", autocomplete: "current-password", required: true });
   const err = h("p", { class: "error", role: "alert" });
-  const btn = h("button", { type: "submit", class: "primary big" }, "Open");
+  const btn = h("button", { type: "submit", class: "primary big" }, "Öffnen");
 
   const form = h("form", {
     onsubmit: async (e) => {
       e.preventDefault();
       err.textContent = "";
       btn.disabled = true;
-      btn.textContent = "Unlocking…";
+      btn.textContent = "Wird geöffnet …";
       try {
         const data = await openOrganizer(blob, pw.value);
         const s = load();
         if (!(s.saved ?? []).some((x) => x.blob === blob)) {
-          s.saved = [{ id: crypto.randomUUID?.() ?? String(Date.now()), blob, names: data.names, created: data.created, expires: data.expires }, ...(s.saved ?? [])];
+          s.saved = [{ id: newId(), blob, names: data.names, created: data.created, expires: data.expires }, ...(s.saved ?? [])];
           save(s);
         }
         showResults(data, blob);
       } catch (e2) {
-        err.textContent = e2 instanceof LinkError ? e2.message : `Something went wrong: ${e2.message}`;
+        err.textContent = e2 instanceof LinkError ? e2.message : `Etwas ist schiefgegangen: ${e2.message}`;
         btn.disabled = false;
-        btn.textContent = "Open";
+        btn.textContent = "Öffnen";
         pw.select();
       }
     },
   },
-  h("label", { for: "pw" }, "Password"),
+  h("label", { for: "pw" }, "Passwort"),
   pw, err, btn);
 
   show(h("section", { class: "card" },
-    h("h2", {}, "Open organizer list"),
-    h("p", {}, "Enter the password you chose when drawing names."),
+    h("h2", {}, "Übersicht öffnen"),
+    h("p", {}, "Geben Sie das Passwort ein, das Sie beim Auslosen gewählt haben."),
     form),
-  h("p", { class: "center" }, h("button", { type: "button", class: "link", style: "color:#cfe3d8", onclick: goHome }, "Start a new draw instead")));
+  homeLink("Stattdessen neu auslosen"));
   pw.focus();
 }
 
@@ -353,36 +363,35 @@ function showUnlock(blob) {
 
 async function showResults(data, blob) {
   const { names, assignment, expires } = data;
-  const expired = isExpired(expires);
   const links = await Promise.all(names.map((_, i) =>
     sealParticipant({ name: names[assignment[i]], expires }).then(participantUrl)));
 
   const canShare = typeof navigator.share === "function";
-  const people = h("ul", { class: "people" }, names.map((n, i) => h("li", {},
+  const list = h("ul", { class: "people" }, names.map((n, i) => h("li", {},
     h("span", { class: "who" }, n),
-    copyButton("Copy link", () => links[i]),
+    copyButton("Link kopieren", () => links[i]),
     canShare && h("button", {
       type: "button",
-      onclick: () => navigator.share({ text: `🎁 Your Wichtel link. Open it when nobody is watching:\n${links[i]}` }).catch(() => {}),
-    }, "Share"))));
+      onclick: () => navigator.share({ text: `🎁 Ihr Wichtel-Los! Öffnen Sie diesen Link, wenn niemand mitliest:\n${links[i]}` }).catch(() => {}),
+    }, "Teilen"))));
 
   const orgLink = organizerUrl(blob);
 
   show(
     h("section", { class: "card" },
-      h("h2", {}, "Names are drawn 🎄"),
-      h("p", {}, "Send each person their own link, privately. The list below only shows who gets which link, not whom they drew."),
-      expired && h("p", { class: "note" }, `These links expired on ${formatDate(expires)} and will no longer reveal names.`),
-      people,
-      h("p", { class: "muted" }, `Links work until ${formatDate(expires)}.`)),
+      h("h2", {}, "Die Namen sind ausgelost 🎄"),
+      h("p", {}, "Schicken Sie jeder Person ihren eigenen Link, zum Beispiel per WhatsApp oder E-Mail. Hier sehen Sie nur, wer welchen Link bekommt. Wer wen beschenkt, bleibt geheim."),
+      isExpired(expires) && h("p", { class: "note" }, `Diese Links galten bis zum ${formatDate(expires)} und zeigen keine Namen mehr.`),
+      list,
+      h("p", { class: "muted" }, `Die Links gelten bis zum ${formatDate(expires)}.`)),
     h("section", { class: "card" },
-      h("h2", {}, "Keep your organizer link"),
-      h("p", {}, "With this link and your password you can reopen this page on any device and resend a lost link."),
+      h("h2", {}, "Link zur Übersicht aufheben"),
+      h("p", {}, "Mit diesem Link und Ihrem Passwort öffnen Sie diese Seite auf jedem Gerät wieder. So können Sie einen verlorenen Link neu schicken."),
       h("div", { class: "row" },
-        h("input", { type: "text", readOnly: true, value: orgLink, "aria-label": "Organizer link", onfocus: (e) => e.target.select() }),
-        copyButton("Copy", () => orgLink, "primary")),
-      h("p", { class: "muted" }, "It's also saved in this browser. Don't open participants' links yourself, or you'll spoil the surprise.")),
-    h("p", { class: "center" }, h("button", { type: "button", class: "link", style: "color:#cfe3d8", onclick: goHome }, "Start a new draw")),
+        h("input", { type: "text", readOnly: true, value: orgLink, "aria-label": "Link zur Übersicht", onfocus: (e) => e.target.select() }),
+        copyButton("Kopieren", () => orgLink, "primary")),
+      h("p", { class: "muted" }, "Er ist auch in diesem Browser gespeichert. Öffnen Sie die Links der anderen nicht selbst, sonst ist die Überraschung weg.")),
+    homeLink("Neu auslosen"),
   );
 }
 

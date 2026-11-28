@@ -44,12 +44,12 @@ export function splitNames(text) {
 
 // Returns a problem description, or null if the name can be added.
 export function nameProblem(name, existing) {
-  if (!name) return "Enter a name.";
-  if (name.length > MAX_NAME) return `Names can be at most ${MAX_NAME} characters.`;
+  if (!name) return "Bitte einen Namen eingeben.";
+  if (name.length > MAX_NAME) return `Ein Name darf höchstens ${MAX_NAME} Zeichen haben.`;
   const key = name.toLocaleLowerCase();
   const twin = existing.find((n) => n.toLocaleLowerCase() === key);
-  if (twin) return `${twin} is already on the list.`;
-  if (existing.length >= MAX_PEOPLE) return `At most ${MAX_PEOPLE} people can take part.`;
+  if (twin) return `${twin} steht schon auf der Liste.`;
+  if (existing.length >= MAX_PEOPLE) return `Es können höchstens ${MAX_PEOPLE} Personen mitmachen.`;
   return null;
 }
 
@@ -73,5 +73,5 @@ export function defaultExpiry(now = new Date()) {
 
 export function formatDate(s) {
   const [y, m, d] = s.split("-").map(Number);
-  return new Date(y, m - 1, d).toLocaleDateString(undefined, { day: "numeric", month: "long", year: "numeric" });
+  return new Date(y, m - 1, d).toLocaleDateString("de-DE", { day: "numeric", month: "long", year: "numeric" });
 }

@@ -28,10 +28,10 @@ export function toBase64Url(bytes) {
 }
 
 export function fromBase64Url(str) {
-  if (!/^[A-Za-z0-9_-]+$/.test(str)) throw new LinkError("damaged", "The link contains invalid characters.");
+  if (!/^[A-Za-z0-9_-]+$/.test(str)) throw new LinkError("damaged", "Der Link enthält ungültige Zeichen.");
   const s = str.replace(/-/g, "+").replace(/_/g, "/");
   let bin;
-  try { bin = atob(s + "===".slice((s.length + 3) % 4)); } catch { throw new LinkError("damaged", "The link is incomplete."); }
+  try { bin = atob(s + "===".slice((s.length + 3) % 4)); } catch { throw new LinkError("damaged", "Der Link ist unvollständig."); }
   return Uint8Array.from(bin, (c) => c.charCodeAt(0));
 }
 
@@ -45,8 +45,8 @@ const random = (n) => crypto.getRandomValues(new Uint8Array(n));
 const isDate = (s) => typeof s === "string" && /^\d{4}-\d{2}-\d{2}$/.test(s);
 
 function header(bytes, saltLen) {
-  if (bytes.length < 1 + saltLen + 12 + 16) throw new LinkError("damaged", "The link is incomplete.");
-  if (bytes[0] !== VERSION) throw new LinkError("version", "This link was made with a different version of the tool.");
+  if (bytes.length < 1 + saltLen + 12 + 16) throw new LinkError("damaged", "Der Link ist unvollständig.");
+  if (bytes[0] !== VERSION) throw new LinkError("version", "Der Link stammt aus einer anderen Version.");
   return { a: bytes.slice(1, 1 + saltLen), iv: bytes.slice(1 + saltLen, 13 + saltLen), ct: bytes.slice(13 + saltLen) };
 }
 
@@ -67,10 +67,10 @@ export async function openParticipant(blob) {
   try {
     data = JSON.parse(dec.decode(await crypto.subtle.decrypt({ name: "AES-GCM", iv, additionalData: AAD_PARTICIPANT }, key, ct)));
   } catch {
-    throw new LinkError("damaged", "The link is damaged.");
+    throw new LinkError("damaged", "Der Link ist beschädigt.");
   }
   if (typeof data?.n !== "string" || !data.n || data.n.length > 100 || !isDate(data.x)) {
-    throw new LinkError("damaged", "The link is damaged.");
+    throw new LinkError("damaged", "Der Link ist beschädigt.");
   }
   return { name: data.n, expires: data.x };
 }
@@ -99,12 +99,12 @@ export async function openOrganizer(blob, password) {
   try {
     data = JSON.parse(dec.decode(await crypto.subtle.decrypt({ name: "AES-GCM", iv, additionalData: AAD_ORGANIZER }, key, ct)));
   } catch {
-    throw new LinkError("password", "Wrong password, or the link is damaged.");
+    throw new LinkError("password", "Das Passwort stimmt nicht. Bitte noch einmal versuchen.");
   }
   const { names, assignment, expires, created } = data ?? {};
   if (!Array.isArray(names) || !names.every((n) => typeof n === "string" && n) ||
       !isDerangement(assignment, names.length) || !isDate(expires) || !isDate(created)) {
-    throw new LinkError("damaged", "The organizer list is damaged.");
+    throw new LinkError("damaged", "Die Übersicht ist beschädigt.");
   }
   return { names, assignment, expires, created };
 }
