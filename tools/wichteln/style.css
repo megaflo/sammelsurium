@@ -95,9 +95,15 @@ button.link { background: none; padding: 0; color: var(--green); text-decoration
 .chips button:hover { color: var(--red); }
 
 .people { list-style: none; padding: 0; margin: 12px 0 0; }
-.people li { display: flex; align-items: center; gap: 8px; padding: 8px 0; border-bottom: 1px dashed var(--line); }
+.people li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 0; border-bottom: 1px dashed var(--line); }
 .people li:last-child { border-bottom: 0; }
-.people .who { flex: 1; font-weight: 600; overflow-wrap: anywhere; }
+.people .who { flex: 1 1 6rem; font-weight: 600; overflow-wrap: break-word; min-width: 0; }
+.people .mark { flex: none; width: 2rem; height: 2rem; padding: 0; background: #fff; border: 2px solid #cbbba2; color: var(--green); font-size: 1.1rem; line-height: 1; }
+.people li.done .mark { background: #eef4ef; border-color: var(--green); }
+.people li.done .who { color: var(--muted); }
+.people .actions { display: flex; gap: 8px; margin-left: auto; }
+.people .actions button:first-child { min-width: 10.5rem; }
+.progress { font-weight: 600; margin-top: 12px; }
 
 .saved { list-style: none; padding: 0; margin: 8px 0 0; }
 .saved li { display: flex; gap: 8px; align-items: center; padding: 8px 0; border-bottom: 1px dashed var(--line); }
