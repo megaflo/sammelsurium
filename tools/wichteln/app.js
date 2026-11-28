@@ -64,15 +64,20 @@ async function copyText(text) {
   }
 }
 
-function copyButton(label, getText, cls = "") {
+function copyButton(label, getText, cls = "", onCopied) {
   const btn = h("button", { type: "button", class: cls }, label);
   btn.addEventListener("click", async () => {
     const ok = await copyText(await getText());
     btn.textContent = ok ? "Kopiert ✓" : "Hat nicht geklappt";
     setTimeout(() => { btn.textContent = label; }, 1800);
+    if (ok) onCopied?.();
   });
   return btn;
 }
+
+// The greeting names the person the message goes to, so a paste into the wrong chat stands out.
+const inviteText = (name, link) =>
+  `Hallo ${name}, hier ist dein Wichtel-Los 🎁\nÖffne den Link erst, wenn niemand mitliest:\n${link}`;
 
 const homeLink = (label) =>
   h("p", { class: "center" }, h("button", { type: "button", class: "link light", onclick: goHome }, label));
@@ -366,22 +371,67 @@ async function showResults(data, blob) {
   const links = await Promise.all(names.map((_, i) =>
     sealParticipant({ name: names[assignment[i]], expires }).then(participantUrl)));
 
+  // Who is marked as done is kept with the saved draw, so the marks survive a reload.
+  const savedDone = (load().saved ?? []).find((x) => x.blob === blob)?.done;
+  const done = new Set(Array.isArray(savedDone) ? savedDone.filter((i) => i >= 0 && i < names.length) : []);
+  const persistDone = () => {
+    const s = load();
+    const item = (s.saved ?? []).find((x) => x.blob === blob);
+    if (!item) return;
+    item.done = [...done].sort((a, b) => a - b);
+    save(s);
+  };
+
+  const progress = h("p", { class: "progress", "aria-live": "polite" });
+  const marks = [];
+  const renderDone = () => {
+    names.forEach((n, i) => {
+      const on = done.has(i);
+      marks[i].textContent = on ? "✓" : "";
+      marks[i].setAttribute("aria-pressed", String(on));
+      marks[i].closest("li").classList.toggle("done", on);
+    });
+    const open = names.filter((_, i) => !done.has(i));
+    progress.textContent = open.length === 0
+      ? `Alle ${names.length} erledigt ✓`
+      : `${done.size} von ${names.length} erledigt. Noch offen: ${open.join(", ")}`;
+  };
+  const setDone = (i, on) => {
+    if (on) done.add(i); else done.delete(i);
+    persistDone();
+    renderDone();
+  };
+
   const canShare = typeof navigator.share === "function";
-  const list = h("ul", { class: "people" }, names.map((n, i) => h("li", {},
-    h("span", { class: "who" }, n),
-    copyButton("Link kopieren", () => links[i]),
-    canShare && h("button", {
+  const list = h("ul", { class: "people" }, names.map((n, i) => {
+    marks[i] = h("button", {
       type: "button",
-      onclick: () => navigator.share({ text: `🎁 Ihr Wichtel-Los! Öffnen Sie diesen Link, wenn niemand mitliest:\n${links[i]}` }).catch(() => {}),
-    }, "Teilen"))));
+      class: "mark",
+      "aria-label": `${n} erledigt`,
+      title: "Abhaken oder Haken entfernen",
+      onclick: () => setDone(i, !done.has(i)),
+    });
+    return h("li", {},
+      marks[i],
+      h("span", { class: "who" }, n),
+      h("span", { class: "actions" },
+        copyButton("Nachricht kopieren", () => inviteText(n, links[i]), "", () => setDone(i, true)),
+        canShare && h("button", {
+          type: "button",
+          onclick: () => navigator.share({ text: inviteText(n, links[i]) }).then(() => setDone(i, true), () => {}),
+        }, "Teilen")));
+  }));
+  renderDone();
 
   const orgLink = organizerUrl(blob);
 
   show(
     h("section", { class: "card" },
       h("h2", {}, "Die Namen sind ausgelost 🎄"),
-      h("p", {}, "Schicken Sie jeder Person ihren eigenen Link, zum Beispiel per WhatsApp oder E-Mail. Hier sehen Sie nur, wer welchen Link bekommt. Wer wen beschenkt, bleibt geheim."),
+      h("p", {}, "Schicken Sie jeder Person ihre eigene Nachricht mit Link, zum Beispiel per WhatsApp oder E-Mail. Die Nachricht beginnt mit dem Namen der Person, an die sie geht. Wer wen beschenkt, bleibt geheim."),
+      h("p", { class: "muted" }, "Kopierte Nachrichten werden abgehakt. Mit einem Tipp auf das Kästchen setzen oder entfernen Sie den Haken selbst."),
       isExpired(expires) && h("p", { class: "note" }, `Diese Links galten bis zum ${formatDate(expires)} und zeigen keine Namen mehr.`),
+      progress,
       list,
       h("p", { class: "muted" }, `Die Links gelten bis zum ${formatDate(expires)}.`)),
     h("section", { class: "card" },
