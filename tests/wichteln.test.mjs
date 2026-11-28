@@ -4,7 +4,7 @@ import {
   sealParticipant, openParticipant, sealOrganizer, openOrganizer, toBase64Url, fromBase64Url, LinkError,
 } from "../tools/wichteln/crypto.js";
 import {
-  derangement, isDerangement, splitNames, nameProblem, isExpired, defaultExpiry, dateString,
+  derangement, isDerangement, splitNames, nameProblem, allDistinct, isExpired, defaultExpiry, dateString,
 } from "../tools/wichteln/draw.js";
 
 const flip = (blob, at) => {
@@ -94,6 +94,16 @@ test("names: splitting, duplicates and length", () => {
   assert.match(nameProblem("anna", ["Anna"]), /schon/);
   assert.match(nameProblem("x".repeat(41), []), /höchstens/);
   assert.match(nameProblem("", []), /eingeben/);
+});
+
+test("names that only look different count as the same person", () => {
+  const composed = "J\u00fcrgen", decomposed = "Ju\u0308rgen";
+  assert.deepEqual(splitNames(decomposed), [composed]);
+  assert.match(nameProblem(splitNames(decomposed)[0], [composed]), /schon/);
+  assert.deepEqual(splitNames("Anna\u200b, \u00a0Ben\u00a0"), ["Anna", "Ben"]);
+  assert.match(nameProblem(splitNames("Anna\u200b")[0], ["Anna"]), /schon/);
+  assert.ok(!allDistinct(["Anna", "Ben", "anna\u200b"]));
+  assert.ok(allDistinct(["Anna", "Ben", "Carla"]));
 });
 
 test("expiry: valid through the whole day, sensible default", () => {

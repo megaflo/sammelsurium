@@ -37,17 +37,31 @@ export function isDerangement(a, n) {
     new Set(a).size === n && a.every((v, i) => Number.isInteger(v) && v >= 0 && v < n && v !== i);
 }
 
+// One canonical spelling per name: composed Unicode (NFC), no invisible format characters
+// such as zero-width spaces, single spaces. Without this, "Jürgen" pasted in two encodings
+// would count as two people, and one person could draw their own name.
+export function cleanName(s) {
+  return s.normalize("NFC").replace(/\p{Cf}/gu, "").replace(/\s+/g, " ").trim();
+}
+
 // Splits pasted input ("Anna, Ben\nCarla") into cleaned names.
 export function splitNames(text) {
-  return text.split(/[,;\n]+/).map((s) => s.replace(/\s+/g, " ").trim()).filter(Boolean);
+  return text.split(/[,;\n]+/).map(cleanName).filter(Boolean);
+}
+
+const nameKey = (s) => cleanName(s).toLocaleLowerCase("de");
+
+// True if no two names are the same person by the rules above.
+export function allDistinct(names) {
+  return new Set(names.map(nameKey)).size === names.length;
 }
 
 // Returns a problem description, or null if the name can be added.
 export function nameProblem(name, existing) {
   if (!name) return "Bitte einen Namen eingeben.";
   if (name.length > MAX_NAME) return `Ein Name darf höchstens ${MAX_NAME} Zeichen haben.`;
-  const key = name.toLocaleLowerCase();
-  const twin = existing.find((n) => n.toLocaleLowerCase() === key);
+  const key = nameKey(name);
+  const twin = existing.find((n) => nameKey(n) === key);
   if (twin) return `${twin} steht schon auf der Liste.`;
   if (existing.length >= MAX_PEOPLE) return `Es können höchstens ${MAX_PEOPLE} Personen mitmachen.`;
   return null;

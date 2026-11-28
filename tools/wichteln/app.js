@@ -1,6 +1,6 @@
 import { sealParticipant, openParticipant, sealOrganizer, openOrganizer, LinkError } from "./crypto.js";
 import {
-  derangement, splitNames, nameProblem, dateString, isExpired, defaultExpiry, formatDate, MIN_PEOPLE,
+  derangement, splitNames, nameProblem, allDistinct, dateString, isExpired, defaultExpiry, formatDate, MIN_PEOPLE,
 } from "./draw.js";
 
 const app = document.getElementById("app");
@@ -241,6 +241,7 @@ function showSetup() {
       drawError.textContent = "";
       if (nameInput.value.trim()) { drawError.textContent = "Im Namensfeld steht noch etwas. Bitte hinzufügen oder löschen."; return; }
       if (names.length < MIN_PEOPLE) { drawError.textContent = `Es müssen mindestens ${MIN_PEOPLE} Personen mitmachen.`; return; }
+      if (!allDistinct(names)) { drawError.textContent = "Ein Name steht doppelt auf der Liste. Bitte einen davon entfernen."; return; }
       if (!expiryInput.value || expiryInput.value < today) { drawError.textContent = "Bitte ein Datum ab heute wählen."; return; }
       if (pw1.value.length < MIN_PASSWORD) { drawError.textContent = `Das Passwort braucht mindestens ${MIN_PASSWORD} Zeichen.`; return; }
       if (pw1.value !== pw2.value) { drawError.textContent = "Die beiden Passwörter sind nicht gleich."; return; }
