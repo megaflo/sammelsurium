@@ -169,7 +169,7 @@ function homeView(error) {
   });
 
   show(h("div", { class: "narrow" },
-    h("div", { class: "top" }, h("div", { class: "title" }, h("h1", {}, "Glossar"), h("p", { class: "muted" }, "Durchsuchen und üben."))),
+    h("div", { class: "top" }, h("div", { class: "title" }, h("h1", {}, "Glossy"), h("p", { class: "muted" }, "Durchsuchen und üben."))),
     error && h("p", { class: "panel error", role: "alert" }, error),
     all.length > 0 && h("div", { class: "panel" },
       h("h2", {}, "Ihre Listen"),
