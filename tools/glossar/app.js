@@ -6,7 +6,7 @@ const app = document.getElementById("app");
 
 // ---------- storage (localStorage; nothing leaves this device) ----------
 // glossar:v1:lists          [{ id, name, file, imported, columns, count }]
-// glossar:v1:list:<id>      { columns, sections, entries: [{ id, cells, section, added? }] }  (added: typed in here, not from the file)
+// glossar:v1:list:<id>      { columns, sections, entries: [{ id, cells, section, added? }] }  (added: typed in here, not from the file; kept when a new version of the file is read)
 // glossar:v1:progress:<id>  { "<from>><to>": { cards: { <entry id>: srs state }, sessions } }
 // glossar:v1:prefs          { practice: { <id>: { from, to, maxNew } }, sort: { <id>: col } }
 
@@ -314,10 +314,9 @@ function entryRow(entry, columns, marks, sectionLabel, onEdit) {
     entry.cells.map((c, i) => h("div", { class: "cell", lang: columns[i].lang ?? undefined },
       h("span", { class: "lab", "aria-hidden": "true" }, short(columns[i])),
       c ? h("span", {}, highlighted(c, marks?.[i])) : h("span", { class: "empty" }, "–"))),
-    (sectionLabel || entry.added) && h("div", { class: "sec" },
-      sectionLabel && h("span", { class: "chip" }, sectionLabel),
-      entry.added && h("span", { class: "chip own" }, "eigener Eintrag"),
-      entry.added && onEdit && h("button", { type: "button", class: "ghost small", onclick: () => onEdit(entry) }, "Bearbeiten")));
+    h("div", { class: "act" },
+      h("button", { type: "button", class: "ghost edit", title: "Bearbeiten", "aria-label": `Bearbeiten: ${entry.cells.find(Boolean)}`, onclick: () => onEdit(entry) }, "✎")),
+    sectionLabel && h("div", { class: "sec" }, h("span", { class: "chip" }, sectionLabel)));
 }
 
 /**
@@ -380,9 +379,9 @@ function searchView(meta, data, initial) {
     h("span", { "aria-hidden": "true" }, "+"), " Eintrag");
   const count = h("div", { class: "count tnum", "aria-live": "polite" });
   const table = h("div", { class: "table", style: { "--cols": columns.length } });
-  const head = h("div", { class: "thead" }, columns.map((c) => h("span", {}, colName(c))));
+  const head = h("div", { class: "thead" }, columns.map((c) => h("span", {}, colName(c))), h("span", {}));
 
-  // ---------- entries added by hand ----------
+  // ---------- adding, editing and deleting entries ----------
 
   let dialog = null;
   cleanup.push(() => dialog?.open && dialog.close());
