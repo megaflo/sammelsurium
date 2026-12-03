@@ -153,7 +153,7 @@ label.field { display: grid; gap: 4px; font-size: .85rem; color: var(--muted); f
 
 /* overflow: clip, not hidden: hidden would make the table a scroll container and break the sticky header */
 .table { --cols: 3; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; overflow: clip; }
-.thead, .entry { display: grid; grid-template-columns: repeat(var(--cols), minmax(0, 1fr)) 2.75rem; }
+.thead, .entry { display: grid; grid-template-columns: repeat(var(--cols), minmax(0, 1fr)) 4.75rem; }
 .thead { position: sticky; top: 64px; z-index: 4; background: var(--surface); border-bottom: 1px solid var(--line); }
 .thead span { padding: 8px 14px; font-size: .72rem; font-weight: 600; text-transform: uppercase; letter-spacing: .06em; color: var(--faint); }
 .entry { border-bottom: 1px solid var(--line); content-visibility: auto; contain-intrinsic-size: auto 44px; }
@@ -164,8 +164,8 @@ label.field { display: grid; gap: 4px; font-size: .85rem; color: var(--muted); f
 .entry .empty { color: var(--faint); }
 .entry .lab { display: none; }
 .entry .sec { grid-column: 1 / -1; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding: 0 14px 6px; margin-top: -4px; }
-.entry .act { padding: 4px 6px 0 0; display: flex; justify-content: flex-end; align-items: flex-start; }
-.entry .edit { min-height: 32px; width: 32px; padding: 0; border-radius: 8px; font-size: 1rem; color: var(--faint); }
+.entry .act { padding: 4px 6px 0 0; display: flex; gap: 2px; justify-content: flex-end; align-items: flex-start; }
+.entry .edit { min-height: 32px; width: 32px; padding: 0; border-radius: 8px; font-size: 1rem; color: var(--faint); display: inline-flex; align-items: center; justify-content: center; }
 @media (hover: hover) {
   .entry .edit { opacity: 0; }
   .entry:hover .edit, .entry .edit:focus-visible { opacity: 1; }
@@ -184,7 +184,7 @@ mark { background: var(--mark); color: inherit; border-radius: 2px; padding: 0 1
   .thead { display: none; }
   .entry { grid-template-columns: 1fr; padding: 6px 0; position: relative; }
   .entry .act { position: absolute; top: 4px; right: 0; }
-  .entry .cell { padding: 2px 46px 2px 14px; display: grid; grid-template-columns: 2.4rem 1fr; gap: 6px; }
+  .entry .cell { padding: 2px 84px 2px 14px; display: grid; grid-template-columns: 2.4rem 1fr; gap: 6px; }
   .entry .lab { display: block; padding-top: 3px; font-size: .68rem; font-weight: 700; letter-spacing: .05em; color: var(--faint); text-transform: uppercase; }
   .entry .sec { padding: 2px 14px 2px calc(2.4rem + 20px); margin: 0; }
 }
