@@ -169,7 +169,7 @@ function homeView(error) {
   });
 
   show(h("div", { class: "narrow" },
-    h("div", { class: "top" }, h("div", { class: "title" }, h("h1", {}, "Glossar"), h("p", { class: "muted" }, "Durchsuchen und üben."))),
+    h("div", { class: "top" }, h("div", { class: "title" }, h("h1", {}, "Glossy"), h("p", { class: "muted" }, "Durchsuchen und üben."))),
     error && h("p", { class: "panel error", role: "alert" }, error),
     all.length > 0 && h("div", { class: "panel" },
       h("h2", {}, "Ihre Listen"),
@@ -313,13 +313,27 @@ function highlighted(text, ranges) {
   return out;
 }
 
-function entryRow(entry, columns, marks, sectionLabel, onEdit) {
+/** A trash can, drawn so it looks the same on every system (the emoji does not). */
+function trashIcon() {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  for (const [k, v] of Object.entries({ viewBox: "0 0 24 24", width: "16", height: "16", fill: "none", stroke: "currentColor", "stroke-width": "2", "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" })) svg.setAttribute(k, v);
+  for (const d of ["M4 7h16", "M10 11v6", "M14 11v6", "M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12", "M9 7V4h6v3"]) {
+    const path = document.createElementNS(ns, "path");
+    path.setAttribute("d", d);
+    svg.append(path);
+  }
+  return svg;
+}
+
+function entryRow(entry, columns, marks, sectionLabel, onEdit, onDelete) {
   return h("div", { class: "entry", "data-id": entry.id },
     entry.cells.map((c, i) => h("div", { class: "cell", lang: columns[i].lang ?? undefined },
       h("span", { class: "lab", "aria-hidden": "true" }, short(columns[i])),
       c ? h("span", {}, highlighted(c, marks?.[i])) : h("span", { class: "empty" }, "–"))),
     h("div", { class: "act" },
-      h("button", { type: "button", class: "ghost edit", title: "Bearbeiten", "aria-label": `Bearbeiten: ${entry.cells.find(Boolean)}`, onclick: () => onEdit(entry) }, "✎")),
+      h("button", { type: "button", class: "ghost edit", title: "Bearbeiten", "aria-label": `Bearbeiten: ${entry.cells.find(Boolean)}`, onclick: () => onEdit(entry) }, "✎"),
+      h("button", { type: "button", class: "ghost edit danger", title: "Löschen", "aria-label": `Löschen: ${entry.cells.find(Boolean)}`, onclick: () => onDelete(entry) }, trashIcon())),
     sectionLabel && h("div", { class: "sec" }, h("span", { class: "chip" }, sectionLabel)));
 }
 
@@ -434,15 +448,18 @@ function searchView(meta, data, initial) {
         requestAnimationFrame(() => showEntry(made.id));
         return undefined;
       },
-      onDelete: () => {
-        if (!confirm("Diesen Eintrag mit seinem Lernstand löschen?")) return false;
-        if (!store(data.entries.filter((e) => e.id !== entry.id))) return false;
-        moveProgress(entry.id, null);
-        toast("Eintrag gelöscht");
-        draw();
-        return true;
-      },
+      onDelete: () => deleteEntry(entry),
     });
+  }
+
+  /** Asks, then deletes the entry with its practice progress. Returns whether it was deleted. */
+  function deleteEntry(entry) {
+    if (!confirm(`„${entry.cells.find(Boolean)}“ mit seinem Lernstand löschen?`)) return false;
+    if (!store(data.entries.filter((e) => e.id !== entry.id))) return false;
+    moveProgress(entry.id, null);
+    toast("Eintrag gelöscht");
+    draw();
+    return true;
   }
 
   /** Moves the practice progress of an entry to another id, or drops it (to = null). */
@@ -469,13 +486,13 @@ function searchView(meta, data, initial) {
           sec = e.section;
           if (sec != null) rows.push(h("div", { class: "section-head" }, sections[sec]));
         }
-        rows.push(entryRow(e, columns, null, sortBy != null && e.section != null ? sections[e.section] : null, openEntry));
+        rows.push(entryRow(e, columns, null, sortBy != null && e.section != null ? sections[e.section] : null, openEntry, deleteEntry));
       }
     } else {
       const hits = search(entries, q, sections);
       count.textContent = hits.length ? plural(hits.length, "Treffer", "Treffer") : "Keine Treffer";
       for (const hit of hits.slice(0, LIMIT)) {
-        rows.push(entryRow(hit.entry, columns, hit.marks, hit.entry.section != null ? sections[hit.entry.section] : null, openEntry));
+        rows.push(entryRow(hit.entry, columns, hit.marks, hit.entry.section != null ? sections[hit.entry.section] : null, openEntry, deleteEntry));
       }
       if (hits.length > LIMIT) rows.push(h("div", { class: "more" }, `${hits.length - LIMIT} weitere – bitte genauer suchen`));
       if (!hits.length) rows.push(h("div", { class: "more" },
