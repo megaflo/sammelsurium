@@ -154,12 +154,62 @@ export function buildGlossary(tables) {
       sections.push(filled[0].replace(/\s+/g, " "));
       continue;
     }
-    const base = hash(cells.map(fold).join("\u0001"));
+    const base = contentKey(cells);
     const n = seen.get(base) ?? 0;
     seen.set(base, n + 1);
     entries.push({ id: n ? `${base}-${n}` : base, cells, section: sections.length ? sections.length - 1 : null });
   }
   return { columns, entries, sections, header };
+}
+
+const contentKey = (cells) => hash(cells.map(fold).join("\u0001"));
+
+// ---------- entries added by hand ----------
+
+/** An entry typed in by the user ({ added: true }), or null if the list has one with the same content.
+ *  The id is made like an imported one, so practice progress works the same way. */
+export function newEntry(entries, cells, section = null) {
+  const base = contentKey(cells);
+  if (entries.some((e) => contentKey(e.cells) === base)) return null;
+  const taken = new Set(entries.map((e) => e.id));
+  let id = base;
+  for (let n = 1; taken.has(id); n++) id = `${base}-${n}`;
+  return { id, cells: [...cells], section, added: true };
+}
+
+/** The entries with one more, placed after the last entry of its section (or of the part before the first section). */
+export function insertEntry(entries, entry) {
+  let at = -1;
+  entries.forEach((e, i) => { if (e.section === entry.section) at = i; });
+  if (at < 0) {
+    // No entry in that section yet: before the first entry of a later section.
+    at = entries.findIndex((e) => entry.section == null ? e.section != null : e.section != null && e.section > entry.section) - 1;
+    if (at < -1) at = entries.length - 1;
+  }
+  return [...entries.slice(0, at + 1), entry, ...entries.slice(at + 1)];
+}
+
+/**
+ * A new version of a file replaces the list: the entries added by hand to the old version are carried over,
+ * into the section of the same name, unless the new file now has an entry with the same content.
+ */
+export function keepAdded(old, next) {
+  const have = new Set(next.entries.map((e) => contentKey(e.cells)));
+  const ids = new Set(next.entries.map((e) => e.id));
+  let entries = next.entries;
+  for (const e of old.entries) {
+    if (!e.added || have.has(contentKey(e.cells))) continue;
+    const name = e.section != null ? old.sections[e.section] : null;
+    const section = name != null && next.sections.includes(name) ? next.sections.indexOf(name) : null;
+    const cells = Array.from({ length: next.columns.length }, (_, i) => e.cells[i] ?? "");
+    if (cells.filter(Boolean).length < 2) continue;
+    let id = e.id;
+    for (let n = 1; ids.has(id); n++) id = `${e.id}-${n}`;
+    ids.add(id);
+    have.add(contentKey(cells));
+    entries = insertEntry(entries, { ...e, id, cells, section });
+  }
+  return entries;
 }
 
 // ---------- search ----------

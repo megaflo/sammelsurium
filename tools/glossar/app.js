@@ -1,12 +1,12 @@
 import { docxTables, DocxError } from "./docx.js";
-import { buildGlossary, search, sortEntries, LANGS } from "./glossary.js";
+import { buildGlossary, insertEntry, keepAdded, newEntry, search, sortEntries, LANGS } from "./glossary.js";
 import { RATING_LABEL, schedule, sessionQueue, srsStats } from "./srs.js";
 
 const app = document.getElementById("app");
 
 // ---------- storage (localStorage; nothing leaves this device) ----------
 // glossar:v1:lists          [{ id, name, file, imported, columns, count }]
-// glossar:v1:list:<id>      { columns, sections, entries: [{ id, cells, section }] }
+// glossar:v1:list:<id>      { columns, sections, entries: [{ id, cells, section, added? }] }  (added: typed in here, not from the file)
 // glossar:v1:progress:<id>  { "<from>><to>": { cards: { <entry id>: srs state }, sessions } }
 // glossar:v1:prefs          { practice: { <id>: { from, to, maxNew } }, sort: { <id>: col } }
 
@@ -55,6 +55,13 @@ function saveList(meta, data, replaceId) {
   // Ask the browser not to clear this site's storage when space runs low (granted silently or not at all).
   navigator.storage?.persist?.().catch(() => {});
   return id;
+}
+
+/** Saves a changed list in place (the order of the lists stays as it is). */
+function updateList(id, data) {
+  write(`list:${id}`, data);
+  write("lists", lists().map((l) => (l.id === id ? { ...l, count: data.entries.length } : l)));
+  cache = { id, data };
 }
 
 function deleteList(id) {
@@ -240,11 +247,15 @@ function importView(file, g) {
 
   const save = () => {
     const meta = { name: name.value.trim() || baseName, file: file.name, imported: new Date().toISOString() };
+    const next = { columns, sections: g.sections, entries: g.entries };
+    const old = target ? loadList(target) : null;
+    if (old) next.entries = keepAdded(old, next);
+    const kept = next.entries.length - g.entries.length;
     try {
-      const id = saveList(meta, { columns, sections: g.sections, entries: g.entries }, target || undefined);
-      if (target) pruneProgress(id, g.entries);
+      const id = saveList(meta, next, target || undefined);
+      if (target) pruneProgress(id, next.entries);
       location.hash = `#/l/${id}`;
-      toast(`${plural(g.entries.length, "Eintrag", "Einträge")} gespeichert`);
+      toast(`${plural(g.entries.length, "Eintrag", "Einträge")} gespeichert${kept ? ` · ${plural(kept, "eigener Eintrag", "eigene Einträge")} übernommen` : ""}`);
     } catch (e) {
       if (e instanceof StorageFull) toast("Der Speicher dieses Browsers ist voll. Bitte eine andere Liste löschen.");
       else throw e;
@@ -298,16 +309,62 @@ function highlighted(text, ranges) {
   return out;
 }
 
-function entryRow(entry, columns, marks, sectionLabel) {
-  return h("div", { class: "entry" },
+function entryRow(entry, columns, marks, sectionLabel, onEdit) {
+  return h("div", { class: "entry", "data-id": entry.id },
     entry.cells.map((c, i) => h("div", { class: "cell", lang: columns[i].lang ?? undefined },
       h("span", { class: "lab", "aria-hidden": "true" }, short(columns[i])),
       c ? h("span", {}, highlighted(c, marks?.[i])) : h("span", { class: "empty" }, "–"))),
-    sectionLabel && h("div", { class: "sec" }, h("span", { class: "chip" }, sectionLabel)));
+    (sectionLabel || entry.added) && h("div", { class: "sec" },
+      sectionLabel && h("span", { class: "chip" }, sectionLabel),
+      entry.added && h("span", { class: "chip own" }, "eigener Eintrag"),
+      entry.added && onEdit && h("button", { type: "button", class: "ghost small", onclick: () => onEdit(entry) }, "Bearbeiten")));
+}
+
+/**
+ * The form for an entry typed in by hand: one field per column, and the section when the list has sections.
+ * onSave(cells, section) returns an error message, or nothing when it saved.
+ */
+function entryDialog({ columns, sections, entry, prefill = "", onSave, onDelete }) {
+  const fields = columns.map((c, i) => h("input", {
+    type: "text", value: entry ? entry.cells[i] : i === 0 ? prefill : "", lang: c.lang ?? undefined, autocomplete: "off",
+  }));
+  const sectionSel = sections.length > 0 && h("select", {},
+    h("option", { value: "", selected: entry?.section == null }, "ohne Abschnitt"),
+    sections.map((name, i) => h("option", { value: i, selected: entry?.section === i }, name)));
+  const error = h("p", { class: "error", role: "alert", hidden: true });
+  const fail = (text) => { error.textContent = text; error.hidden = false; };
+
+  const dialog = h("dialog", { class: "sheet", "aria-labelledby": "entry-title" });
+  const form = h("form", { method: "dialog", onsubmit: (e) => {
+    e.preventDefault();
+    const cells = fields.map((f) => f.value.trim());
+    if (cells.filter(Boolean).length < 2) return fail("Bitte mindestens zwei Spalten ausfüllen.");
+    const section = sectionSel && sectionSel.value !== "" ? Number(sectionSel.value) : null;
+    const problem = onSave(cells, section);
+    if (problem) return fail(problem);
+    dialog.close();
+  } },
+  h("h2", { id: "entry-title" }, entry ? "Eintrag bearbeiten" : "Neuer Eintrag"),
+  h("div", { class: "cols" }, columns.map((c, i) => h("label", { class: "field" }, colName(c), fields[i]))),
+  sectionSel && h("label", { class: "field" }, "Abschnitt", sectionSel),
+  error,
+  h("div", { class: "row-actions" },
+    entry && onDelete && h("button", { type: "button", class: "ghost danger start", onclick: () => { if (onDelete()) dialog.close(); } }, "Löschen"),
+    h("button", { type: "button", onclick: () => dialog.close() }, "Abbrechen"),
+    h("button", { type: "submit", class: "primary" }, entry ? "Speichern" : "Hinzufügen")));
+  dialog.append(form);
+  dialog.addEventListener("close", () => dialog.remove());
+  // A click on the backdrop (outside the form) closes it.
+  dialog.addEventListener("click", (e) => { if (e.target === dialog) dialog.close(); });
+  document.body.append(dialog);
+  dialog.showModal();
+  const first = fields.find((f) => !f.value) ?? fields[0];
+  first.focus();
+  return dialog;
 }
 
 function searchView(meta, data, initial) {
-  const { columns, sections, entries } = data;
+  const { columns, sections } = data;
   const sortCol = prefs().sort?.[meta.id];
   let sortBy = Number.isInteger(sortCol) && sortCol < columns.length ? sortCol : null;
 
@@ -319,11 +376,73 @@ function searchView(meta, data, initial) {
   } },
   h("option", { value: "", selected: sortBy == null }, "Reihenfolge wie in der Datei"),
   columns.map((c, i) => h("option", { value: i, selected: sortBy === i }, `Alphabetisch: ${colName(c)}`)));
+  const addBtn = h("button", { type: "button", class: "add", title: "Eintrag hinzufügen (+)", onclick: () => openEntry(null, input.value.trim() && !search(data.entries, input.value, sections).length ? input.value.trim() : "") },
+    h("span", { "aria-hidden": "true" }, "+"), " Eintrag");
   const count = h("div", { class: "count tnum", "aria-live": "polite" });
   const table = h("div", { class: "table", style: { "--cols": columns.length } });
   const head = h("div", { class: "thead" }, columns.map((c) => h("span", {}, colName(c))));
 
+  // ---------- entries added by hand ----------
+
+  let dialog = null;
+  cleanup.push(() => dialog?.open && dialog.close());
+
+  function store(entries) {
+    try {
+      updateList(meta.id, { ...data, entries });
+      data.entries = entries;
+      return true;
+    } catch (e) {
+      if (e instanceof StorageFull) toast("Der Speicher dieses Browsers ist voll. Bitte eine andere Liste löschen.");
+      else throw e;
+      return false;
+    }
+  }
+
+  function showEntry(id) {
+    // Make sure the entry is in view: clear a search that does not find it.
+    if (input.value.trim() && !search(data.entries, input.value, sections).some((hit) => hit.entry.id === id)) {
+      input.value = "";
+      history.replaceState(null, "", `#/l/${meta.id}`);
+    }
+    draw();
+    const row = table.querySelector(`[data-id="${CSS.escape(id)}"]`);
+    if (!row) return;
+    row.scrollIntoView({ block: "center", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+    row.classList.add("flash");
+  }
+
+  function openEntry(entry, prefill = "") {
+    dialog = entryDialog({
+      columns, sections, entry, prefill,
+      onSave: (cells, section) => {
+        const others = entry ? data.entries.filter((e) => e.id !== entry.id) : data.entries;
+        const made = newEntry(others, cells, section);
+        if (!made) return "Diesen Eintrag gibt es schon.";
+        let entries;
+        if (!entry) entries = insertEntry(data.entries, made);
+        else if (section === entry.section) entries = data.entries.map((e) => (e.id === entry.id ? { ...entry, cells: made.cells } : e));
+        else entries = insertEntry(others, { ...entry, cells: made.cells, section });
+        if (!store(entries)) return "Der Speicher dieses Browsers ist voll.";
+        toast(entry ? "Eintrag gespeichert" : "Eintrag hinzugefügt");
+        requestAnimationFrame(() => showEntry(entry ? entry.id : made.id));
+        return undefined;
+      },
+      onDelete: () => {
+        if (!confirm("Diesen Eintrag mit seinem Lernstand löschen?")) return false;
+        if (!store(data.entries.filter((e) => e.id !== entry.id))) return false;
+        const prog = read(`progress:${meta.id}`, {});
+        for (const dir of Object.values(prog)) delete dir.cards?.[entry.id];
+        try { write(`progress:${meta.id}`, prog); } catch { /* an orphaned card does no harm */ }
+        toast("Eintrag gelöscht");
+        draw();
+        return true;
+      },
+    });
+  }
+
   const draw = () => {
+    const { entries } = data;
     const q = input.value;
     const rows = [];
     if (!q.trim()) {
@@ -335,15 +454,17 @@ function searchView(meta, data, initial) {
           sec = e.section;
           if (sec != null) rows.push(h("div", { class: "section-head" }, sections[sec]));
         }
-        rows.push(entryRow(e, columns, null, sortBy != null && e.section != null ? sections[e.section] : null));
+        rows.push(entryRow(e, columns, null, sortBy != null && e.section != null ? sections[e.section] : null, openEntry));
       }
     } else {
       const hits = search(entries, q, sections);
       count.textContent = hits.length ? plural(hits.length, "Treffer", "Treffer") : "Keine Treffer";
       for (const hit of hits.slice(0, LIMIT)) {
-        rows.push(entryRow(hit.entry, columns, hit.marks, hit.entry.section != null ? sections[hit.entry.section] : null));
+        rows.push(entryRow(hit.entry, columns, hit.marks, hit.entry.section != null ? sections[hit.entry.section] : null, openEntry));
       }
       if (hits.length > LIMIT) rows.push(h("div", { class: "more" }, `${hits.length - LIMIT} weitere – bitte genauer suchen`));
+      if (!hits.length) rows.push(h("div", { class: "more" },
+        h("button", { type: "button", onclick: () => openEntry(null, q.trim()) }, `„${q.trim()}“ als Eintrag hinzufügen`)));
     }
     table.replaceChildren(head, ...rows);
   };
@@ -362,8 +483,11 @@ function searchView(meta, data, initial) {
     if (e.key === "Escape") { input.value = ""; input.dispatchEvent(new Event("input")); }
   });
   onKey((e) => {
-    if (typing(e)) return;
-    if (e.key === "/" || (e.key.length === 1 && /\p{L}|\p{N}/u.test(e.key))) {
+    if (typing(e) || dialog?.open) return;
+    if (e.key === "+") {
+      e.preventDefault();
+      addBtn.click();
+    } else if (e.key === "/" || (e.key.length === 1 && /\p{L}|\p{N}/u.test(e.key))) {
       // Typing anywhere goes to the search field, as in the booth's jump bar.
       input.focus();
       if (e.key === "/") e.preventDefault();
@@ -374,7 +498,7 @@ function searchView(meta, data, initial) {
     h("div", { class: "top" },
       h("div", { class: "title" }, h("a", { class: "back", href: "#/" }, "← Alle Listen"), h("h1", {}, meta.name)),
       h("a", { class: "btn primary", href: `#/l/${meta.id}/ueben` }, "Üben")),
-    h("div", { class: "searchbar" }, h("div", { class: "q" }, input), sortSel),
+    h("div", { class: "searchbar" }, h("div", { class: "q" }, input), sortSel, addBtn),
     count,
     table,
   );

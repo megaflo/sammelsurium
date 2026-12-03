@@ -90,6 +90,12 @@ button:disabled { opacity: .5; cursor: default; }
 select, input[type="text"], input[type="search"] {
   min-height: 38px; padding: 6px 10px; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--surface);
 }
+/* One look for selects in every browser, with the same height and border as the text fields. */
+select {
+  appearance: none; -webkit-appearance: none; padding-right: 32px; cursor: pointer;
+  background-image: linear-gradient(45deg, transparent 50%, var(--muted) 50%), linear-gradient(135deg, var(--muted) 50%, transparent 50%);
+  background-position: right 17px center, right 12px center; background-size: 5px 5px; background-repeat: no-repeat;
+}
 select:focus-visible, input:focus-visible, button:focus-visible, .btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 kbd {
   display: inline-block; min-width: 1.5em; padding: 0 5px; border: 1px solid var(--line-strong); border-bottom-width: 2px;
@@ -126,6 +132,7 @@ label.field { display: grid; gap: 4px; font-size: .85rem; color: var(--muted); f
 .preview th, .preview td { text-align: left; vertical-align: top; padding: 6px 8px; border-bottom: 1px solid var(--line); white-space: pre-line; }
 .preview th { color: var(--faint); font-size: .75rem; text-transform: uppercase; letter-spacing: .05em; }
 .row-actions { display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; margin-top: 14px; }
+.row-actions .start { margin-right: auto; }
 
 /* ---------- search ---------- */
 
@@ -135,6 +142,8 @@ label.field { display: grid; gap: 4px; font-size: .85rem; color: var(--muted); f
 }
 .searchbar .q { flex: 1; min-width: 12rem; position: relative; }
 .searchbar input[type="search"] { width: 100%; font-size: 1.05rem; padding-left: 36px; min-height: 44px; }
+.searchbar select, .searchbar button { min-height: 44px; }
+.searchbar .add span { font-size: 1.2rem; line-height: 1; }
 .searchbar .q::before {
   content: ""; position: absolute; left: 12px; top: 50%; width: 14px; height: 14px; margin-top: -9px;
   border: 2px solid var(--faint); border-radius: 50%;
@@ -154,7 +163,11 @@ label.field { display: grid; gap: 4px; font-size: .85rem; color: var(--muted); f
 .entry .cell:first-child { font-weight: 500; }
 .entry .empty { color: var(--faint); }
 .entry .lab { display: none; }
-.entry .sec { grid-column: 1 / -1; padding: 0 14px 6px; margin-top: -4px; }
+.entry .sec { grid-column: 1 / -1; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding: 0 14px 6px; margin-top: -4px; }
+.entry .sec button.small { min-height: 24px; padding: 0 8px; font-size: .78rem; }
+.chip.own { background: var(--accent-soft); color: var(--accent); }
+.entry.flash { animation: flash 2s ease-out; }
+@keyframes flash { from { background: var(--mark); } }
 .chip { display: inline-block; padding: 0 7px; border-radius: 6px; background: var(--subtle); color: var(--muted); font-size: .75rem; font-weight: 500; }
 .section-head {
   padding: 14px 14px 6px; font-size: .75rem; font-weight: 700; letter-spacing: .06em; text-transform: uppercase;
@@ -218,6 +231,18 @@ mark { background: var(--mark); color: inherit; border-radius: 2px; padding: 0 1
 .done { text-align: center; padding: 36px 20px; }
 .done .tick { width: 48px; height: 48px; margin: 0 auto 6px; border-radius: 50%; background: color-mix(in srgb, var(--good) 15%, transparent); color: var(--good); display: grid; place-items: center; font-size: 1.6rem; }
 .done .row-actions { justify-content: center; }
+
+/* ---------- entry form ---------- */
+
+.sheet {
+  width: min(40rem, calc(100% - 24px)); max-height: calc(100% - 24px); padding: 20px; color: var(--fg);
+  background: var(--surface); border: 1px solid var(--line); border-radius: 14px; box-shadow: var(--shadow);
+}
+.sheet::backdrop { background: rgba(0, 0, 0, .35); }
+.sheet h2 { margin-bottom: 4px; }
+.sheet .cols { margin: 12px 0; }
+.sheet label.field select { width: 100%; }
+.sheet .error { margin: 10px 0 0; }
 
 /* ---------- toast ---------- */
 

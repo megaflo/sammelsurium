@@ -1,6 +1,6 @@
 // Caches the app on first visit so it opens without an internet connection (practising on the train).
 // Bump the version whenever a file changes: a changed sw.js is what makes browsers install the new cache.
-const CACHE = "glossar-v1";
+const CACHE = "glossar-v2";
 const FILES = ["./", "index.html", "style.css", "app.js", "docx.js", "glossary.js", "srs.js", "manifest.webmanifest", "icon.svg"];
 
 self.addEventListener("install", (e) => {
