@@ -110,7 +110,7 @@ function hash(s) {
   return (h >>> 0).toString(36);
 }
 
-const isHeaderRow = (cells) => {
+export const isHeaderRow = (cells) => {
   const filled = cells.filter(Boolean);
   return filled.length >= 2 && filled.every((c) => c.length <= 40 && !c.includes("\n")) && filled.some((c) => langOf(c));
 };
@@ -154,12 +154,62 @@ export function buildGlossary(tables) {
       sections.push(filled[0].replace(/\s+/g, " "));
       continue;
     }
-    const base = hash(cells.map(fold).join("\u0001"));
+    const base = contentKey(cells);
     const n = seen.get(base) ?? 0;
     seen.set(base, n + 1);
     entries.push({ id: n ? `${base}-${n}` : base, cells, section: sections.length ? sections.length - 1 : null });
   }
   return { columns, entries, sections, header };
+}
+
+const contentKey = (cells) => hash(cells.map(fold).join("\u0001"));
+
+// ---------- entries added by hand ----------
+
+/** An entry typed in by the user ({ added: true }), or null if the list has one with the same content.
+ *  The id is made like an imported one, so practice progress works the same way. */
+export function newEntry(entries, cells, section = null) {
+  const base = contentKey(cells);
+  if (entries.some((e) => contentKey(e.cells) === base)) return null;
+  const taken = new Set(entries.map((e) => e.id));
+  let id = base;
+  for (let n = 1; taken.has(id); n++) id = `${base}-${n}`;
+  return { id, cells: [...cells], section, added: true };
+}
+
+/** The entries with one more, placed after the last entry of its section (or of the part before the first section). */
+export function insertEntry(entries, entry) {
+  let at = -1;
+  entries.forEach((e, i) => { if (e.section === entry.section) at = i; });
+  if (at < 0) {
+    // No entry in that section yet: before the first entry of a later section.
+    at = entries.findIndex((e) => entry.section == null ? e.section != null : e.section != null && e.section > entry.section) - 1;
+    if (at < -1) at = entries.length - 1;
+  }
+  return [...entries.slice(0, at + 1), entry, ...entries.slice(at + 1)];
+}
+
+/**
+ * A new version of a file replaces the list: the entries added by hand to the old version are carried over,
+ * into the section of the same name, unless the new file now has an entry with the same content.
+ */
+export function keepAdded(old, next) {
+  const have = new Set(next.entries.map((e) => contentKey(e.cells)));
+  const ids = new Set(next.entries.map((e) => e.id));
+  let entries = next.entries;
+  for (const e of old.entries) {
+    if (!e.added || have.has(contentKey(e.cells))) continue;
+    const name = e.section != null ? old.sections[e.section] : null;
+    const section = name != null && next.sections.includes(name) ? next.sections.indexOf(name) : null;
+    const cells = Array.from({ length: next.columns.length }, (_, i) => e.cells[i] ?? "");
+    if (cells.filter(Boolean).length < 2) continue;
+    let id = e.id;
+    for (let n = 1; ids.has(id); n++) id = `${e.id}-${n}`;
+    ids.add(id);
+    have.add(contentKey(cells));
+    entries = insertEntry(entries, { ...e, id, cells, section });
+  }
+  return entries;
 }
 
 // ---------- search ----------
@@ -246,4 +296,36 @@ export function sortEntries(entries, col, lang) {
     if (x && y) return coll.compare(x, y);
     return x ? -1 : y ? 1 : 0;
   });
+}
+
+// ---------- export ----------
+
+/**
+ * The glossary as the rows of a Word table, in the shape buildGlossary reads back to the same list:
+ * a header row that names each column's language, a one-cell row per section, the entries below their section.
+ * Labels that do not name their column's language get the language name added ("Begriff (Deutsch)").
+ * Without any language the header row is left out, as in a file without one.
+ * Returns { header: [label] | null, rows: [{ section: name } | { cells: [text] }] }.
+ */
+export function exportTable({ columns, sections, entries }) {
+  const labels = columns.map((c, i) => {
+    const label = (c.label ?? "").replace(/\s+/g, " ").trim();
+    const fits = (l) => l && l.length <= 40;
+    if (!c.lang) return fits(label) ? label : label.slice(0, 40).trim() || `Spalte ${i + 1}`;
+    const name = LANGS[c.lang];
+    const generic = !label || /^spalte \d+$/i.test(label);
+    const candidates = generic ? [name] : [label, `${label} (${name})`, name];
+    return candidates.find((l) => fits(l) && langOf(l) === c.lang) ?? name;
+  });
+  const header = isHeaderRow(labels) ? labels : null;
+
+  const bySection = new Map();
+  for (const e of entries) {
+    const k = e.section ?? -1;
+    if (!bySection.has(k)) bySection.set(k, []);
+    bySection.get(k).push({ cells: columns.map((_, i) => e.cells[i] ?? "") });
+  }
+  const rows = [...(bySection.get(-1) ?? [])];
+  sections.forEach((name, i) => rows.push({ section: name }, ...(bySection.get(i) ?? [])));
+  return { header, rows };
 }
