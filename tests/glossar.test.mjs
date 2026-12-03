@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { docxTables, readTables, unzipFile, DocxError } from "../tools/glossar/docx.js";
-import { buildGlossary, insertEntry, keepAdded, newEntry, search, sortEntries, fold, keyOf, langOf } from "../tools/glossar/glossary.js";
+import { docxProperties, docxTables, readTables, tableDocx, unzipFile, DocxError } from "../tools/glossar/docx.js";
+import { buildGlossary, exportTable, insertEntry, keepAdded, newEntry, search, sortEntries, fold, keyOf, langOf } from "../tools/glossar/glossary.js";
 import { schedule, sessionQueue, srsStats, isDue } from "../tools/glossar/srs.js";
 
 // ---------- a tiny zip writer, to build .docx files in the test ----------
@@ -268,4 +268,59 @@ test("entries added by hand: no duplicates, placed in their section, kept by a n
     ["loi|Recht", 0, false],
   ]);
   assert.equal(kept[0].id, a.id, "the id stays, and with it the practice progress");
+});
+
+// ---------- export ----------
+
+/** A list written as .docx and read back by the import. */
+async function roundTrip(data) {
+  const bytes = await tableDocx({ title: "Liste", width: data.columns.length, ...exportTable(data) });
+  return buildGlossary(await docxTables(bytes));
+}
+const shape = (g) => ({
+  columns: g.columns.map((c) => c.lang),
+  sections: g.sections,
+  entries: g.entries.map((e) => ({ id: e.id, cells: e.cells, section: e.section })),
+});
+
+test("export: a list read back from its Word file is the same list", async () => {
+  const g = buildGlossary(await docxTables(await zip({ "word/document.xml": sample() })));
+  // Changes made in the app: an entry with odd characters and lines, one in a section, an empty section at the end.
+  let entries = insertEntry(g.entries, newEntry(g.entries, ["L'« État » & <co>", "Der Staat\n\nzweite Zeile\twith tab", ""], null));
+  entries = insertEntry(entries, newEntry(entries, ["action", "Aktie", "share"], 0));
+  const data = { columns: g.columns, sections: [...g.sections, "Leer"], entries };
+  const back = await roundTrip(data);
+  assert.equal(back.header, true);
+  assert.deepEqual(back.columns.map((c) => c.label), ["Français", "Deutsch", "English"]);
+  const want = shape(data);
+  want.entries[1].cells = ["L'« État » & <co>", "Der Staat\n\nzweite Zeile with tab", ""]; // a tab comes back as a space
+  want.entries[1].id = back.entries[1].id;
+  assert.deepEqual(shape(back), want);
+  assert.equal(back.entries[1].id, newEntry([], want.entries[1].cells).id, "same id as the entry had: tabs fold to spaces");
+});
+
+test("export: columns whose labels do not name the language, and lists without languages", async () => {
+  const data = {
+    columns: [{ label: "Begriff", lang: "de" }, { label: "Spalte 2", lang: "fr" }, { label: "Englisch", lang: "it" }, { label: "Notiz", lang: null }],
+    sections: ["Teil 1"],
+    entries: [{ id: "x", cells: ["Haus", "maison", "casa", "n"], section: 0 }],
+  };
+  const { header } = exportTable(data);
+  assert.deepEqual(header, ["Begriff (Deutsch)", "Französisch", "Italienisch", "Notiz"]);
+  const back = await roundTrip(data);
+  assert.deepEqual(back.columns.map((c) => c.lang), ["de", "fr", "it", null]);
+  assert.deepEqual(back.sections, ["Teil 1"]);
+  assert.deepEqual(back.entries.map((e) => e.cells), [["Haus", "maison", "casa", "n"]]);
+
+  const plain = { columns: [{ label: "Spalte 1", lang: null }, { label: "Spalte 2", lang: null }], sections: [], entries: buildGlossary([[["Haus", "house"], ["Baum", "tree"]]]).entries };
+  assert.equal(exportTable(plain).header, null);
+  const again = await roundTrip(plain);
+  assert.equal(again.header, false);
+  assert.deepEqual(shape(again), shape(plain));
+});
+
+test("export: custom document properties are written and read back", async () => {
+  const bytes = await tableDocx({ title: "T", header: ["DE", "EN"], rows: [{ cells: ["Haus", "house"] }], properties: { "Glossar-Liste": "a&b-1" } });
+  assert.deepEqual(await docxProperties(bytes), { "Glossar-Liste": "a&b-1" });
+  assert.deepEqual(await docxProperties(await zip({ "word/document.xml": sample() })), {});
 });

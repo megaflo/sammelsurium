@@ -1,5 +1,5 @@
-import { docxTables, DocxError } from "./docx.js";
-import { buildGlossary, insertEntry, keepAdded, newEntry, search, sortEntries, LANGS } from "./glossary.js";
+import { docxProperties, docxTables, tableDocx, DocxError } from "./docx.js";
+import { buildGlossary, exportTable, insertEntry, keepAdded, newEntry, search, sortEntries, LANGS } from "./glossary.js";
 import { RATING_LABEL, schedule, sessionQueue, srsStats } from "./srs.js";
 
 const app = document.getElementById("app");
@@ -209,8 +209,11 @@ async function importFile(file) {
   leave();
   show(h("div", { class: "narrow" }, h("div", { class: "top" }, h("h1", {}, "Wird gelesen …"))));
   let g;
+  let listId;
   try {
-    const tables = await docxTables(new Uint8Array(await file.arrayBuffer()));
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    const tables = await docxTables(bytes);
+    listId = (await docxProperties(bytes))[LIST_PROPERTY];
     if (!tables.length) return homeView("In der Datei ist keine Tabelle. Das Glossar muss als Word-Tabelle vorliegen (eine Spalte je Sprache).");
     g = buildGlossary(tables);
     if (!g.entries.length) return homeView("In der Tabelle wurden keine Einträge mit mindestens zwei ausgefüllten Spalten gefunden.");
@@ -218,13 +221,14 @@ async function importFile(file) {
     console.error(e);
     return homeView(e instanceof DocxError ? e.message : "Die Datei konnte nicht gelesen werden.");
   }
-  importView(file, g);
+  importView(file, g, listId);
 }
 
-function importView(file, g) {
+/** listId: the list a file exported from here came from (custom property), so it is offered for replacing. */
+function importView(file, g, listId) {
   const baseName = file.name.replace(/\.docx$/i, "");
   const existing = lists();
-  const same = existing.find((l) => l.file === file.name);
+  const same = existing.find((l) => l.id === listId) ?? existing.find((l) => l.file === file.name);
   const columns = g.columns.map((c) => ({ ...c }));
   let target = same?.id ?? "";
 
@@ -418,26 +422,38 @@ function searchView(meta, data, initial) {
         const others = entry ? data.entries.filter((e) => e.id !== entry.id) : data.entries;
         const made = newEntry(others, cells, section);
         if (!made) return "Diesen Eintrag gibt es schon.";
+        // An edited entry takes the id of its new content, as the import would give it,
+        // so its progress survives exporting the list and reading the file back in.
         let entries;
         if (!entry) entries = insertEntry(data.entries, made);
-        else if (section === entry.section) entries = data.entries.map((e) => (e.id === entry.id ? { ...entry, cells: made.cells } : e));
-        else entries = insertEntry(others, { ...entry, cells: made.cells, section });
+        else if (section === entry.section) entries = data.entries.map((e) => (e.id === entry.id ? { ...entry, id: made.id, cells: made.cells } : e));
+        else entries = insertEntry(others, { ...entry, id: made.id, cells: made.cells, section });
         if (!store(entries)) return "Der Speicher dieses Browsers ist voll.";
+        if (entry && made.id !== entry.id) moveProgress(entry.id, made.id);
         toast(entry ? "Eintrag gespeichert" : "Eintrag hinzugefügt");
-        requestAnimationFrame(() => showEntry(entry ? entry.id : made.id));
+        requestAnimationFrame(() => showEntry(made.id));
         return undefined;
       },
       onDelete: () => {
         if (!confirm("Diesen Eintrag mit seinem Lernstand löschen?")) return false;
         if (!store(data.entries.filter((e) => e.id !== entry.id))) return false;
-        const prog = read(`progress:${meta.id}`, {});
-        for (const dir of Object.values(prog)) delete dir.cards?.[entry.id];
-        try { write(`progress:${meta.id}`, prog); } catch { /* an orphaned card does no harm */ }
+        moveProgress(entry.id, null);
         toast("Eintrag gelöscht");
         draw();
         return true;
       },
     });
+  }
+
+  /** Moves the practice progress of an entry to another id, or drops it (to = null). */
+  function moveProgress(from, to) {
+    const prog = read(`progress:${meta.id}`, {});
+    for (const dir of Object.values(prog)) {
+      if (!dir.cards?.[from]) continue;
+      if (to) dir.cards[to] = dir.cards[from];
+      delete dir.cards[from];
+    }
+    try { write(`progress:${meta.id}`, prog); } catch { /* an orphaned card does no harm */ }
   }
 
   const draw = () => {
@@ -496,6 +512,7 @@ function searchView(meta, data, initial) {
   show(
     h("div", { class: "top" },
       h("div", { class: "title" }, h("a", { class: "back", href: "#/" }, "← Alle Listen"), h("h1", {}, meta.name)),
+      h("button", { type: "button", title: "Die Liste als Word-Datei speichern", onclick: () => exportList(meta, data) }, "Word-Datei"),
       h("a", { class: "btn primary", href: `#/l/${meta.id}/ueben` }, "Üben")),
     h("div", { class: "searchbar" }, h("div", { class: "q" }, input), sortSel, addBtn),
     count,
@@ -503,6 +520,32 @@ function searchView(meta, data, initial) {
   );
   draw();
   if (matchMedia("(hover: hover)").matches || initial) input.focus();
+}
+
+// ---------- export ----------
+
+// Custom document property with the id of the exported list: reading the file back in offers to replace that list.
+const LIST_PROPERTY = "Glossar-Liste";
+
+/** Saves the list as a .docx with one table, in the form the import reads (header, section rows, entries). */
+async function exportList(meta, data) {
+  let bytes;
+  try {
+    bytes = await tableDocx({ title: meta.name, width: data.columns.length, properties: { [LIST_PROPERTY]: meta.id }, ...exportTable(data) });
+  } catch (e) {
+    console.error(e);
+    toast("Die Word-Datei konnte nicht erstellt werden.");
+    return;
+  }
+  // The name of the file the list was read from.
+  const name = meta.file || `${meta.name.replace(/[\\/:*?"<>|]+/g, "-").trim() || "Glossar"}.docx`;
+  const url = URL.createObjectURL(new Blob([bytes], { type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document" }));
+  const a = h("a", { href: url, download: name, hidden: true });
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
+  toast(`${name} gespeichert`);
 }
 
 // ---------- practice ----------

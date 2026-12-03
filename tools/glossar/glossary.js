@@ -110,7 +110,7 @@ function hash(s) {
   return (h >>> 0).toString(36);
 }
 
-const isHeaderRow = (cells) => {
+export const isHeaderRow = (cells) => {
   const filled = cells.filter(Boolean);
   return filled.length >= 2 && filled.every((c) => c.length <= 40 && !c.includes("\n")) && filled.some((c) => langOf(c));
 };
@@ -296,4 +296,36 @@ export function sortEntries(entries, col, lang) {
     if (x && y) return coll.compare(x, y);
     return x ? -1 : y ? 1 : 0;
   });
+}
+
+// ---------- export ----------
+
+/**
+ * The glossary as the rows of a Word table, in the shape buildGlossary reads back to the same list:
+ * a header row that names each column's language, a one-cell row per section, the entries below their section.
+ * Labels that do not name their column's language get the language name added ("Begriff (Deutsch)").
+ * Without any language the header row is left out, as in a file without one.
+ * Returns { header: [label] | null, rows: [{ section: name } | { cells: [text] }] }.
+ */
+export function exportTable({ columns, sections, entries }) {
+  const labels = columns.map((c, i) => {
+    const label = (c.label ?? "").replace(/\s+/g, " ").trim();
+    const fits = (l) => l && l.length <= 40;
+    if (!c.lang) return fits(label) ? label : label.slice(0, 40).trim() || `Spalte ${i + 1}`;
+    const name = LANGS[c.lang];
+    const generic = !label || /^spalte \d+$/i.test(label);
+    const candidates = generic ? [name] : [label, `${label} (${name})`, name];
+    return candidates.find((l) => fits(l) && langOf(l) === c.lang) ?? name;
+  });
+  const header = isHeaderRow(labels) ? labels : null;
+
+  const bySection = new Map();
+  for (const e of entries) {
+    const k = e.section ?? -1;
+    if (!bySection.has(k)) bySection.set(k, []);
+    bySection.get(k).push({ cells: columns.map((_, i) => e.cells[i] ?? "") });
+  }
+  const rows = [...(bySection.get(-1) ?? [])];
+  sections.forEach((name, i) => rows.push({ section: name }, ...(bySection.get(i) ?? [])));
+  return { header, rows };
 }
