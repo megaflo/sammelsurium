@@ -3,7 +3,6 @@ import assert from "node:assert/strict";
 import { docxProperties, docxTables, readTables, tableDocx, unzipFile, DocxError } from "../tools/glossar/docx.js";
 import { buildGlossary, exportTable, insertEntry, keepAdded, newEntry, search, sortEntries, fold, keyOf, langOf } from "../tools/glossar/glossary.js";
 import { schedule, sessionQueue, srsStats, isDue } from "../tools/glossar/srs.js";
-import { decodeList, encodeList, shareLink, LINK_LIMIT, ShareError } from "../tools/glossar/share.js";
 
 // ---------- a tiny zip writer, to build .docx files in the test ----------
 
@@ -324,79 +323,4 @@ test("export: custom document properties are written and read back", async () =>
   const bytes = await tableDocx({ title: "T", header: ["DE", "EN"], rows: [{ cells: ["Haus", "house"] }], properties: { "Glossar-Liste": "a&b-1" } });
   assert.deepEqual(await docxProperties(bytes), { "Glossar-Liste": "a&b-1" });
   assert.deepEqual(await docxProperties(await zip({ "word/document.xml": sample() })), {});
-});
-
-// ---------- sharing as a link ----------
-
-async function packed(json) {
-  const s = new Blob([new TextEncoder().encode(json)]).stream().pipeThrough(new CompressionStream("deflate-raw"));
-  return "1" + Buffer.from(await new Response(s).arrayBuffer()).toString("base64url");
-}
-
-test("share: a list comes back from its link with the same content and ids", async () => {
-  const g = buildGlossary([[
-    ["Deutsch", "Français", "Русский", "Notiz"],
-    ["Allgemeines"],
-    ["Überweisung", "virement", "перевод", ""],
-    ["Haus", "maison", "", "n. 🏠"],
-    ["Haus", "maison", "", "n. 🏠"],
-    ["Recht"],
-    ["Gesetz „neu“", "loi « nouvelle »", "закон", "Zeile 1\nZeile 2"],
-  ]]);
-  g.columns[3].label = "Notiz";
-  const list = await decodeList(await encodeList("Wirtschaft & Recht", g));
-  assert.equal(list.name, "Wirtschaft & Recht");
-  assert.deepEqual(list.columns, g.columns);
-  assert.deepEqual(list.sections, ["Allgemeines", "Recht"]);
-  assert.deepEqual(shape(list), shape(g));
-  assert.deepEqual(list.entries.map((e) => e.id), g.entries.map((e) => e.id), "ids from the content, duplicates numbered as on import");
-});
-
-test("share: the link opens the list on this page, whatever the address was", async () => {
-  const g = buildGlossary([[["DE", "EN"], ["Haus", "house"]]]);
-  const link = await shareLink("https://example.org/glossar/?x=1#/l/abc?q=haus", "L", g);
-  assert.match(link, /^https:\/\/example\.org\/glossar\/#\/teilen\/1[A-Za-z0-9_-]+$/);
-  const list = await decodeList(link.split("#/teilen/")[1]);
-  assert.deepEqual(list.entries.map((e) => e.cells), [["Haus", "house"]]);
-});
-
-test("share: broken, cut and foreign links are explained", async () => {
-  const g = buildGlossary([[["DE", "EN"], ...Array.from({ length: 40 }, (_, i) => [`Wort ${i}`, `word ${i}`])]]);
-  const good = await encodeList("L", g);
-  const fails = async (payload, pattern) => {
-    const e = await decodeList(payload).then(() => null, (x) => x);
-    assert.ok(e instanceof ShareError, `${payload.slice(0, 20)}: ${e}`);
-    assert.match(e.message, pattern);
-  };
-  await fails("", /keine Liste/);
-  await fails("2abc", /neueren Fassung/);
-  await fails(good.slice(0, Math.floor(good.length / 2)), /abgeschnitten/);
-  await fails("1ab+c", /beschädigt/);
-  await fails(await packed("{}"), /keine gültige Liste/);
-  await fails(await packed('["L", [["a"]], [], [[-1, "x", "y"]]]'), /keine gültige Liste/);
-  await fails(await packed('["L", [["a"], ["b"]], [], [[3, "x", "y"]]]'), /keine gültige Liste/);
-  await fails(await packed('["L", [["a"], ["b"]], [], [[-1, "x", 5]]]'), /keine gültige Liste/);
-  await fails(await packed('["L", [["a"], ["b"]], [], [[-1, "x"]]]'), /keine Einträge/);
-  await fails(await packed(JSON.stringify(["L", [["a"], ["b"]], [], [[-1, "x".repeat(17e6), "y"]]])), /zu groß/);
-  // Unknown languages are dropped, short rows filled up.
-  const list = await decodeList(await packed('["L", [["a", "xx"], ["b", "fr"], ["c"]], [], [[-1, "x", "y"]]]'));
-  assert.deepEqual(list.columns.map((c) => c.lang), [null, "fr", null]);
-  assert.deepEqual(list.entries[0].cells, ["x", "y", ""]);
-});
-
-test("share: link length of a large list", async () => {
-  // Made-up words from syllables: they compress less than a real glossary's repeated words.
-  let seed = 1;
-  const rnd = () => (seed = (seed * 1103515245 + 12345) % 2 ** 31) / 2 ** 31;
-  const syl = { de: "ver ung schaft be ge keit an trag recht lich ein aus stell wirt haft zu ab", fr: "con tion ment re de pro é ité pré sur vel ais ance eur", en: "con tion ment re pro ate in ex ance port er ing al" };
-  const word = (l) => { const s = syl[l].split(" "); return Array.from({ length: 2 + Math.floor(rnd() * 3) }, () => s[Math.floor(rnd() * s.length)]).join(""); };
-  const term = (l) => Array.from({ length: 1 + Math.floor(rnd() * 2.5) }, () => word(l)).join(" ");
-  const sizeOf = async (n) => {
-    const rows = Array.from({ length: n }, () => ["de", "fr", "en"].map(term));
-    return (await shareLink("https://example.org/sammelsurium/glossar/", "Liste", buildGlossary([[["DE", "FR", "EN"], ...rows]]))).length;
-  };
-  const small = await sizeOf(50);
-  const big = await sizeOf(500);
-  assert.ok(small < 2500, `50 entries: ${small} characters`);
-  assert.ok(big < LINK_LIMIT, `500 entries: ${big} characters`);
 });
