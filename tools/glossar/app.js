@@ -1,7 +1,6 @@
 import { docxProperties, docxTables, tableDocx, DocxError } from "./docx.js";
 import { buildGlossary, exportTable, insertEntry, keepAdded, newEntry, search, sortEntries, LANGS } from "./glossary.js";
 import { RATING_LABEL, schedule, sessionQueue, srsStats } from "./srs.js";
-import { decodeList, shareLink, LINK_LIMIT, ShareError } from "./share.js";
 
 const app = document.getElementById("app");
 
@@ -132,7 +131,7 @@ function langSelect(value, onChange) {
       h("option", { value: code, selected: code === value }, name)));
 }
 
-// ---------- routing: #/ · #/l/<id>?q=… · #/l/<id>/ueben · #/teilen/<list in the link> ----------
+// ---------- routing: #/ · #/l/<id>?q=… · #/l/<id>/ueben ----------
 
 function route() {
   leave();
@@ -146,7 +145,6 @@ function route() {
     if (parts[2] === "ueben") return practiceView(meta, data);
     return searchView(meta, data, new URLSearchParams(query).get("q") ?? "");
   }
-  if (parts[0] === "teilen") return importLink(parts[1]);
   return homeView();
 }
 window.addEventListener("hashchange", route);
@@ -186,7 +184,7 @@ function homeView(error) {
     drop,
     h("p", { class: "note" },
       "Die Datei wird nur in diesem Browser gelesen und hier gespeichert; sie wird nirgendwohin hochgeladen. ",
-      "Auf ein anderes Gerät (z. B. das Handy) kommt eine Liste über „Teilen“ als Link, oder dort die Datei ebenfalls öffnen. Eine neue Fassung derselben Datei ersetzt die Liste und behält den Lernstand."),
+      "Auf einem anderen Gerät (z. B. dem Handy) die Datei dort ebenfalls öffnen. Eine neue Fassung derselben Datei ersetzt die Liste und behält den Lernstand."),
     /iPhone|iPad/.test(navigator.userAgent) && !navigator.standalone && h("p", { class: "note" },
       "iPhone/iPad: Über „Teilen → Zum Home-Bildschirm“ hinzufügen. Sonst löscht Safari die gespeicherten Listen, wenn die Seite einige Tage nicht geöffnet wurde."),
   ));
@@ -223,38 +221,14 @@ async function importFile(file) {
     console.error(e);
     return homeView(e instanceof DocxError ? e.message : "Die Datei konnte nicht gelesen werden.");
   }
-  importView({ name: file.name.replace(/\.docx$/i, ""), file: file.name, listId }, g);
+  importView(file, g, listId);
 }
 
-/** A list someone shared as a link. The link stays in the address bar until the list is saved or dropped. */
-async function importLink(payload) {
-  show(h("div", { class: "narrow" }, h("div", { class: "top" }, h("h1", {}, "Wird gelesen …"))));
-  let list;
-  try {
-    list = await decodeList(payload);
-  } catch (e) {
-    if (!(e instanceof ShareError)) console.error(e);
-    history.replaceState(null, "", "#/");
-    return homeView(e instanceof ShareError ? e.message : "Der Link konnte nicht gelesen werden.");
-  }
-  if (!location.hash.startsWith("#/teilen/")) return; // gone elsewhere while reading
-  importView({ name: list.name, link: true }, { ...list, header: true });
-}
-
-/**
- * Before a list is saved: its name, the columns' labels and languages, and whether it replaces a list.
- * source: { name, file, listId } for a Word file (listId: the list a file exported from here came from,
- * so it is offered for replacing), { name, link: true } for a shared link (a list of the same name is offered).
- */
-function importView(source, g) {
-  const baseName = source.name || "Glossar";
+/** listId: the list a file exported from here came from (custom property), so it is offered for replacing. */
+function importView(file, g, listId) {
+  const baseName = file.name.replace(/\.docx$/i, "");
   const existing = lists();
-  const same = source.link
-    ? existing.find((l) => l.name === source.name)
-    : existing.find((l) => l.id === source.listId) ?? existing.find((l) => l.file === source.file);
-  // A shared link is replaced in the history by the list (or the start page), so Back does not offer it again.
-  const go = (hash) => (source.link ? location.replace(hash) : (location.hash = hash));
-  const cancel = () => (source.link ? location.replace("#/") : homeView());
+  const same = existing.find((l) => l.id === listId) ?? existing.find((l) => l.file === file.name);
   const columns = g.columns.map((c) => ({ ...c }));
   let target = same?.id ?? "";
 
@@ -276,7 +250,7 @@ function importView(source, g) {
       existing.map((l) => h("option", { value: l.id, selected: l.id === target }, `neue Fassung von „${l.name}“ (Lernstand bleibt)`))));
 
   const save = () => {
-    const meta = { name: name.value.trim() || baseName, file: source.file ?? null, imported: new Date().toISOString() };
+    const meta = { name: name.value.trim() || baseName, file: file.name, imported: new Date().toISOString() };
     const next = { columns, sections: g.sections, entries: g.entries };
     const old = target ? loadList(target) : null;
     if (old) next.entries = keepAdded(old, next);
@@ -284,7 +258,7 @@ function importView(source, g) {
     try {
       const id = saveList(meta, next, target || undefined);
       if (target) pruneProgress(id, next.entries);
-      go(`#/l/${id}`);
+      location.hash = `#/l/${id}`;
       toast(`${plural(g.entries.length, "Eintrag", "Einträge")} gespeichert${kept ? ` · ${plural(kept, "eigener Eintrag", "eigene Einträge")} übernommen` : ""}`);
     } catch (e) {
       if (e instanceof StorageFull) toast("Der Speicher dieses Browsers ist voll. Bitte eine andere Liste löschen.");
@@ -292,12 +266,12 @@ function importView(source, g) {
     }
   };
 
-  const skipped = source.link ? 0 : g.sections.length;
+  const skipped = g.sections.length;
   show(h("div", { class: "narrow" },
-    h("div", { class: "top" }, h("div", { class: "title" }, h("a", { class: "back", href: "#/", onclick: (e) => { e.preventDefault(); cancel(); } }, "← Abbrechen"), h("h1", {}, source.link ? "Geteilte Liste übernehmen" : "Glossar einlesen"))),
+    h("div", { class: "top" }, h("div", { class: "title" }, h("a", { class: "back", href: "#/", onclick: (e) => { e.preventDefault(); homeView(); } }, "← Abbrechen"), h("h1", {}, "Glossar einlesen"))),
     h("div", { class: "panel" },
       h("p", {}, h("strong", {}, plural(g.entries.length, "Eintrag", "Einträge")), ` in ${plural(columns.length, "Spalte", "Spalten")}`,
-        source.link ? " · aus einem geteilten Link" : g.header ? " · Kopfzeile erkannt" : " · keine Kopfzeile erkannt: bitte die Spalten benennen"),
+        g.header ? " · Kopfzeile erkannt" : " · keine Kopfzeile erkannt: bitte die Spalten benennen"),
       skipped > 0 && h("p", { class: "muted" }, `${plural(skipped, "Zeile", "Zeilen")} mit nur einer ausgefüllten Spalte als Abschnitt übernommen: `,
         g.sections.slice(0, 8).join(" · "), g.sections.length > 8 ? " …" : ""),
       h("label", { class: "field", style: { marginTop: "12px" } }, "Name der Liste", name),
@@ -306,9 +280,8 @@ function importView(source, g) {
       h("p", { class: "faint", style: { marginTop: "14px" } }, "Vorschau"),
       h("div", { style: { overflowX: "auto" } }, preview),
       h("div", { class: "row-actions" },
-        h("button", { type: "button", onclick: cancel }, "Abbrechen"),
+        h("button", { type: "button", onclick: () => homeView() }, "Abbrechen"),
         h("button", { type: "button", class: "primary", onclick: save }, "Speichern"))),
-    source.link && h("p", { class: "note" }, "Die Liste steckt im Link selbst und wird nur in diesem Browser gespeichert."),
   ));
 }
 
@@ -556,7 +529,6 @@ function searchView(meta, data, initial) {
   show(
     h("div", { class: "top" },
       h("div", { class: "title" }, h("a", { class: "back", href: "#/" }, "← Alle Listen"), h("h1", {}, meta.name)),
-      h("button", { type: "button", title: "Die Liste als Link schicken", onclick: () => { dialog = shareDialog(meta, data); } }, "Teilen"),
       h("button", { type: "button", title: "Die Liste als Word-Datei speichern", onclick: () => exportList(meta, data) }, "Word-Datei"),
       h("a", { class: "btn primary", href: `#/l/${meta.id}/ueben` }, "Üben")),
     h("div", { class: "searchbar" }, h("div", { class: "q" }, input), sortSel, addBtn),
@@ -572,100 +544,25 @@ function searchView(meta, data, initial) {
 // Custom document property with the id of the exported list: reading the file back in offers to replace that list.
 const LIST_PROPERTY = "Glossar-Liste";
 
-const DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
-
-/** The list as a .docx File with one table, in the form the import reads (header, section rows, entries); null if that failed. */
-async function listDocx(meta, data) {
+/** Saves the list as a .docx with one table, in the form the import reads (header, section rows, entries). */
+async function exportList(meta, data) {
+  let bytes;
   try {
-    const bytes = await tableDocx({ title: meta.name, width: data.columns.length, properties: { [LIST_PROPERTY]: meta.id }, ...exportTable(data) });
-    // The name of the file the list was read from.
-    const name = meta.file || `${meta.name.replace(/[\\/:*?"<>|]+/g, "-").trim() || "Glossar"}.docx`;
-    return new File([bytes], name, { type: DOCX });
+    bytes = await tableDocx({ title: meta.name, width: data.columns.length, properties: { [LIST_PROPERTY]: meta.id }, ...exportTable(data) });
   } catch (e) {
     console.error(e);
     toast("Die Word-Datei konnte nicht erstellt werden.");
-    return null;
+    return;
   }
-}
-
-/** Saves the list as a .docx. */
-async function exportList(meta, data) {
-  const file = await listDocx(meta, data);
-  if (!file) return;
-  const name = file.name;
-  const url = URL.createObjectURL(file);
+  // The name of the file the list was read from.
+  const name = meta.file || `${meta.name.replace(/[\\/:*?"<>|]+/g, "-").trim() || "Glossar"}.docx`;
+  const url = URL.createObjectURL(new Blob([bytes], { type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document" }));
   const a = h("a", { href: url, download: name, hidden: true });
   document.body.append(a);
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 60_000);
   toast(`${name} gespeichert`);
-}
-
-// ---------- sharing ----------
-
-async function copyText(text, field) {
-  try {
-    await navigator.clipboard.writeText(text);
-    return true;
-  } catch {
-    // Without the clipboard API (an old browser, or not https): copy from the selected field.
-    field.select();
-    try { return document.execCommand("copy"); } catch { return false; }
-  }
-}
-
-/** The sheet for sending a list to someone: a link with the whole list in it, or the Word file when it is too big. */
-function shareDialog(meta, data) {
-  const dialog = h("dialog", { class: "sheet", "aria-labelledby": "share-title" });
-  const body = h("div", {}, h("p", { class: "muted" }, "Link wird erstellt …"));
-  const close = h("button", { type: "button", onclick: () => dialog.close() }, "Schließen");
-  dialog.append(h("h2", { id: "share-title" }, "Liste teilen"), body);
-  dialog.addEventListener("close", () => dialog.remove());
-  dialog.addEventListener("click", (e) => { if (e.target === dialog) dialog.close(); });
-  document.body.append(dialog);
-  dialog.showModal();
-
-  const about = h("p", { class: "note" },
-    "Die Liste steckt im Link selbst; sie wird nirgendwohin hochgeladen. Wer den Link hat, hat die Liste. ",
-    "Der Lernstand bleibt hier. Spätere Änderungen erreichen den Empfänger nicht: dann einen neuen Link schicken.");
-
-  shareLink(location.href, meta.name, data).then((link) => {
-    if (!dialog.open) return;
-    const what = h("p", {}, `Ein Link mit allen ${plural(data.entries.length, "Eintrag", "Einträgen")}. Wer ihn öffnet, kann die Liste in seinem Browser speichern.`);
-    if (link.length > LINK_LIMIT) return body.replaceChildren(...tooBig(link.length));
-
-    const field = h("input", { type: "text", readOnly: true, value: link, "aria-label": "Link", onfocus: (e) => e.target.select() });
-    const copy = h("button", { type: "button", class: "primary", onclick: async () => {
-      toast(await copyText(link, field) ? "Link kopiert" : "Bitte den Link markieren und kopieren.");
-    } }, "Link kopieren");
-    const send = navigator.share && h("button", { type: "button", onclick: () => navigator.share({ title: meta.name, url: link }).catch(() => {}) }, "Senden …");
-    body.replaceChildren(h("div", {},
-      what,
-      h("label", { class: "field" }, field),
-      link.length > 2000 && h("p", { class: "faint" }, `Ein langer Link (${link.length.toLocaleString("de-DE")} Zeichen): am besten kopieren und einfügen. Manche E-Mail-Programme kürzen lange Links.`),
-      about,
-      h("div", { class: "row-actions" }, close, send, copy)));
-  }).catch((e) => {
-    console.error(e);
-    if (dialog.open) body.replaceChildren(h("p", { class: "error", role: "alert" }, "Der Link konnte nicht erstellt werden."), ...tooBig(0).slice(1));
-  });
-
-  function tooBig(length) {
-    const sendFile = async () => {
-      const file = await listDocx(meta, data);
-      if (!file) return;
-      if (navigator.canShare?.({ files: [file] })) navigator.share({ files: [file], title: meta.name }).catch(() => {});
-      else exportList(meta, data);
-    };
-    return [
-      h("p", {}, `Die Liste ist zu groß für einen Link (${length.toLocaleString("de-DE")} Zeichen, höchstens ${LINK_LIMIT.toLocaleString("de-DE")}). `,
-        "Stattdessen die Word-Datei schicken: Der Empfänger öffnet sie in Glossy."),
-      h("div", { class: "row-actions" }, close,
-        h("button", { type: "button", class: "primary", onclick: sendFile }, navigator.share ? "Word-Datei senden …" : "Word-Datei speichern")),
-    ];
-  }
-  return dialog;
 }
 
 // ---------- practice ----------

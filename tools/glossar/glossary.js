@@ -146,27 +146,20 @@ export function buildGlossary(tables) {
   }
 
   const sections = [];
-  const found = [];
+  const entries = [];
+  const seen = new Map();
   for (const cells of rows) {
     const filled = cells.filter(Boolean);
     if (filled.length === 1) {
       sections.push(filled[0].replace(/\s+/g, " "));
       continue;
     }
-    found.push({ cells, section: sections.length ? sections.length - 1 : null });
-  }
-  return { columns, entries: withIds(found), sections, header };
-}
-
-/** Entries ({ cells, section }) with the ids an import gives them: from the content, numbered when it repeats. */
-export function withIds(entries) {
-  const seen = new Map();
-  return entries.map((e) => {
-    const base = contentKey(e.cells);
+    const base = contentKey(cells);
     const n = seen.get(base) ?? 0;
     seen.set(base, n + 1);
-    return { ...e, id: n ? `${base}-${n}` : base };
-  });
+    entries.push({ id: n ? `${base}-${n}` : base, cells, section: sections.length ? sections.length - 1 : null });
+  }
+  return { columns, entries, sections, header };
 }
 
 const contentKey = (cells) => hash(cells.map(fold).join("\u0001"));
